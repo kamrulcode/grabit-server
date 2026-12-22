@@ -1,3 +1,22 @@
-// server\src\modules\seller-applications\seller-application.controller.ts — placeholder.
-// Seller approval workflow: submit, admin review queue, approve/reject. See docs/08 section 4.
-// HTTP request/response handling only; delegates all business logic to the service layer. No implementation yet.
+// Seller-application HTTP handlers: request/response only.
+
+import { catchAsync } from '../../utils/catch-async.js';
+import { sendResponse } from '../../utils/api-response.js';
+import { createSellerApplication } from './seller-application.service.js';
+import type { CreateSellerApplicationInput } from './seller-application.validation.js';
+
+export const createSellerApplicationHandler = catchAsync(async (req, res) => {
+  const application = await createSellerApplication(
+    {
+      id: req.user?.id as string,
+      role: req.user?.role ?? 'user',
+      sellerStatus: req.user?.sellerStatus ?? null,
+    },
+    req.body as CreateSellerApplicationInput,
+  );
+  sendResponse(res, 201, 'Application submitted. An admin will review it shortly.', {
+    _id: application._id,
+    status: application.status,
+    createdAt: application.createdAt,
+  });
+});
