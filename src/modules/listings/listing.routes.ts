@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { requireApprovedSellerOrAdmin, requireApprovedSeller } from '../../middlewares/approved-seller.middleware.js';
 import { authenticate, optionalAuthenticate } from '../../middlewares/auth.middleware.js';
+import { requireListingOwner, requireListingOwnerOrAdmin } from '../../middlewares/ownership.middleware.js';
 import { authorize } from '../../middlewares/role.middleware.js';
 import { validateRequest } from '../../middlewares/validate-request.middleware.js';
 import {
@@ -86,6 +87,7 @@ router.patch(
   authorize('seller'),
   requireApprovedSeller,
   validateRequest({ params: listingIdParamSchema, body: updateListingBodySchema }),
+  requireListingOwner,
   updateListingHandler,
 );
 
@@ -95,6 +97,7 @@ router.delete(
   authorize('seller', 'admin'),
   requireApprovedSellerOrAdmin,
   validateRequest({ params: listingIdParamSchema }),
+  requireListingOwnerOrAdmin,
   deleteListingHandler,
 );
 
