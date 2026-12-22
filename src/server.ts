@@ -1,0 +1,48 @@
+// Server startup entrypoint (listen and graceful shutdown), kept separate
+// from app.ts (docs/02 §3.2, docs/03 §3).
+
+import type { Server } from 'node:http';
+import app from './app.js';
+import { connectDb, disconnectDb } from './config/db.js';
+import { env } from './config/env.js';
+
+let server: Server | undefined;
+
+async function bootstrap(): Promise<void> {
+  await connectDb();
+
+  server = app.listen(env.PORT, () => {
+    console.log(`Server listening on port ${env.PORT} (${env.NODE_ENV})`);
+  });
+}
+
+async function gracefulShutdown(signal: string): Promise<void> {
+  console.log(`${signal} received, shutting down gracefully...`);
+
+  const forceExitTimer = setTimeout(() => {
+    console.error('Graceful shutdown timed out, forcing exit.');
+    process.exit(1);
+  }, 10000);
+  forceExitTimer.unref();
+
+  if (!server) {
+    process.exit(0);
+  }
+
+  server.close(async () => {
+    await disconnectDb();
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => {
+  void gracefulShutdown('SIGTERM');
+});
+process.on('SIGINT', () => {
+  void gracefulShutdown('SIGINT');
+});
+
+bootstrap().catch((error: unknown) => {
+  console.error('Failed to start server:', error);
+  process.exit(1);
+});

@@ -1,0 +1,32 @@
+// Single router registry mounted under /api/v1 (docs/08 §2).
+// Feature routers are added here as their modules are implemented.
+
+import { Router, type RequestHandler } from 'express';
+import { pingDb } from '../config/db.js';
+import { catchAsync } from '../utils/catch-async.js';
+import { sendResponse, type ApiErrorResponse } from '../utils/api-response.js';
+
+export const healthHandler: RequestHandler = catchAsync(async (_req, res) => {
+  try {
+    await pingDb();
+    sendResponse(res, 200, 'OK', {
+      status: 'ok',
+      database: 'connected',
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  } catch {
+    const body: ApiErrorResponse = {
+      success: false,
+      message: 'Service unavailable',
+      errors: [{ field: 'database', message: 'Database unavailable' }],
+    };
+    res.status(503).json(body);
+  }
+});
+
+const router = Router();
+
+router.get('/health', healthHandler);
+
+export const apiRouter = router;

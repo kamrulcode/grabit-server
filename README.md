@@ -3,25 +3,31 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: initialization phase.** This commit contains only the Node.js project setup,
-> installed dependencies, and the modular folder/file structure with empty placeholder files.
-> No application code, endpoints, database connection, authentication, payment, or AI
-> integration is implemented yet.
+> **Status: foundation phase.** The Express app (`src/app.ts`) and server startup
+> (`src/server.ts`) are implemented: Zod-validated env, MongoDB connection, CORS,
+> Helmet, JSON parsing, mongo-sanitize, rate limiting, the standardized error
+> envelope, and a `/health` endpoint (also at `/api/v1/health`). Feature modules
+> under `src/modules/` are still placeholders; authentication, payments, and AI
+> integration are not implemented yet.
 
 ## Stack (so far)
 
-- Node.js (ES Modules, `"type": "module"`)
+- Node.js (ES Modules, `"type": "module"`), TypeScript (strict mode, `NodeNext`)
 - Express 5
 - MongoDB official Node.js driver (`mongodb`)
-- `dotenv`, `cors`; development: `nodemon`
+- `dotenv` + `zod` (validated env), `cors`, `helmet`, `express-rate-limit`,
+  local mongo-sanitize middleware; development: `tsx watch`
 
 ## Run
 
 ```bash
 npm install
 cp .env.example .env   # then fill in your own values
-npm run dev            # nodemon src/server.js
-npm start              # node src/server.js
+npm run dev            # tsx watch src/server.ts
+npm run build          # tsc (src/ -> dist/)
+npm run typecheck      # tsc --noEmit
+npm start              # node dist/server.js
+curl localhost:5000/health   # { success: true, message: "OK", data: { status: "ok", database: "connected", ... } }
 ```
 
 See [`.env.example`](.env.example) for the documented variable names
@@ -32,13 +38,13 @@ See [`.env.example`](.env.example) for the documented variable names
 ```text
 server/
 ├── src/
-│   ├── config/        env loading + MongoDB connection (db.js, env.js)
+│   ├── config/        env loading + MongoDB connection (db.ts, env.ts)
 │   ├── modules/       one folder per feature: *.routes / *.controller / *.service / *.validation
 │   ├── middlewares/   shared auth, role, approved-seller, and error middleware
 │   ├── utils/         shared response-envelope and app-error helpers
-│   ├── routes/        single router registry (index.js)
-│   ├── app.js         Express instance + middleware chain + route mounting
-│   └── server.js      server startup entrypoint
+│   ├── routes/        single router registry (index.ts)
+│   ├── app.ts         Express instance + middleware chain + route mounting
+│   └── server.ts      server startup entrypoint
 └── tests/
 ```
 
