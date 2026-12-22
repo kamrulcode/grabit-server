@@ -54,6 +54,7 @@ export function globalErrorHandler(
   if (error instanceof AppError) {
     statusCode = error.statusCode;
     message = error.message;
+    errors = error.errors;
   } else if (error instanceof ZodError) {
     statusCode = 422;
     message = 'Validation failed';

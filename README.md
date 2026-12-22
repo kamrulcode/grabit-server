@@ -3,12 +3,14 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: foundation phase.** The Express app (`src/app.ts`) and server startup
-> (`src/server.ts`) are implemented: Zod-validated env, MongoDB connection, CORS,
-> Helmet, JSON parsing, mongo-sanitize, rate limiting, the standardized error
-> envelope, and a `/health` endpoint (also at `/api/v1/health`). Feature modules
-> under `src/modules/` are still placeholders; authentication, payments, and AI
-> integration are not implemented yet.
+> **Status: catalogue phase.** On top of the foundation (validated env, MongoDB
+> connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware, error
+> envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded roles),
+> authorization middleware, category CRUD, and the listing APIs (public browse
+> with server-side search/filter/sort/pagination, seller create/edit/soft-delete,
+> admin approve/reject/feature, view tracking) are implemented. Pending listings
+> are never publicly visible; deletes are soft deletes that preserve orders.
+> Remaining feature modules are still placeholders.
 
 ## Stack (so far)
 
@@ -16,7 +18,8 @@ The full specification lives in [`../docs/`](../docs/README.md); this folder is 
 - Express 5
 - MongoDB official Node.js driver (`mongodb`)
 - `dotenv` + `zod` (validated env), `cors`, `helmet`, `express-rate-limit`,
-  local mongo-sanitize middleware; development: `tsx watch`
+  local mongo-sanitize middleware, `jose` (Better Auth JWKS verification);
+  development: `tsx watch`
 
 ## Run
 

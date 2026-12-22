@@ -7,6 +7,8 @@ export interface PaginationMeta {
   limit: number;
   total: number;
   totalPages: number;
+  // Admin listing queue tab badges (docs/08 §6.7)
+  statusCounts?: Record<string, number>;
 }
 
 export interface ApiSuccessResponse<T = unknown> {

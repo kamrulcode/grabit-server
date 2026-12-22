@@ -5,11 +5,14 @@ import type { Server } from 'node:http';
 import app from './app.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { env } from './config/env.js';
+import { ensureCategoryIndexes } from './modules/categories/category.service.js';
+import { ensureListingIndexes } from './modules/listings/listing.service.js';
 
 let server: Server | undefined;
 
 async function bootstrap(): Promise<void> {
   await connectDb();
+  await Promise.all([ensureCategoryIndexes(), ensureListingIndexes()]);
 
   server = app.listen(env.PORT, () => {
     console.log(`Server listening on port ${env.PORT} (${env.NODE_ENV})`);

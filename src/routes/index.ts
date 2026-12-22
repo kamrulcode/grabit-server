@@ -3,6 +3,8 @@
 
 import { Router, type RequestHandler } from 'express';
 import { pingDb } from '../config/db.js';
+import { categoryRouter } from '../modules/categories/category.routes.js';
+import { listingRouter } from '../modules/listings/listing.routes.js';
 import { catchAsync } from '../utils/catch-async.js';
 import { sendResponse, type ApiErrorResponse } from '../utils/api-response.js';
 
@@ -28,5 +30,7 @@ export const healthHandler: RequestHandler = catchAsync(async (_req, res) => {
 const router = Router();
 
 router.get('/health', healthHandler);
+router.use('/categories', categoryRouter);
+router.use('/listings', listingRouter);
 
 export const apiRouter = router;
