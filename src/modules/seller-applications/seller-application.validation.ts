@@ -33,6 +33,35 @@ export const createSellerApplicationBodySchema = z.object({
     ),
 });
 
+export const rejectSellerApplicationBodySchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(10, 'Rejection reason must be at least 10 characters')
+    .max(300, 'Rejection reason must be at most 300 characters'),
+});
+
+export const listSellerApplicationsQuerySchema = z.object({
+  status: z.enum(['pending', 'approved', 'rejected']).default('pending'),
+  search: z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  }, z.string().max(100).optional()),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+export const sellerApplicationIdParamSchema = z.object({
+  id: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ObjectId'),
+});
+
 export type CreateSellerApplicationInput = z.infer<
   typeof createSellerApplicationBodySchema
+>;
+export type RejectSellerApplicationInput = z.infer<
+  typeof rejectSellerApplicationBodySchema
+>;
+export type ListSellerApplicationsQuery = z.infer<
+  typeof listSellerApplicationsQuerySchema
 >;

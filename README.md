@@ -3,14 +3,17 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: catalogue phase.** On top of the foundation (validated env, MongoDB
-> connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware, error
-> envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded roles),
-> authorization middleware, category CRUD, and the listing APIs (public browse
-> with server-side search/filter/sort/pagination, seller create/edit/soft-delete,
-> admin approve/reject/feature, view tracking) are implemented. Pending listings
-> are never publicly visible; deletes are soft deletes that preserve orders.
-> Remaining feature modules are still placeholders.
+> **Status: seller-workflow phase.** On top of the foundation (validated env,
+> MongoDB connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware,
+> error envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded
+> roles), authorization/ownership middleware, category CRUD, the listing APIs
+> (public browse with server-side search/filter/sort/pagination, seller
+> create/edit/soft-delete, admin approve/reject/feature, view tracking), user
+> profile + admin user management, seller-application submission with atomic
+> admin approve/reject, admin promote/suspend/ban, and Cloudinary document/
+> image uploads (multer memory → MIME sniffing → private documents folder)
+> are implemented. Pending listings are never publicly visible; deletes are
+> soft deletes that preserve orders. Remaining feature modules are placeholders.
 
 ## Stack (so far)
 
@@ -18,8 +21,8 @@ The full specification lives in [`../docs/`](../docs/README.md); this folder is 
 - Express 5
 - MongoDB official Node.js driver (`mongodb`)
 - `dotenv` + `zod` (validated env), `cors`, `helmet`, `express-rate-limit`,
-  local mongo-sanitize middleware, `jose` (Better Auth JWKS verification);
-  development: `tsx watch`
+  local mongo-sanitize middleware, `jose` (Better Auth JWKS verification),
+  `multer` + `cloudinary` (uploads); development: `tsx watch`
 
 ## Run
 

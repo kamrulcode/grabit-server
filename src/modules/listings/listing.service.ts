@@ -95,6 +95,7 @@ interface UserSummaryDocument {
   ratingAvg?: number;
   ratingCount?: number;
   isBanned?: boolean;
+  sellerStatus?: string;
 }
 
 const FEATURED_LIMIT = 12;
@@ -144,15 +145,25 @@ async function fetchUsersByIds(
   return byId;
 }
 
-async function bannedSellerIds(): Promise<ObjectId[]> {
+// Sellers whose listings must leave every public query: banned accounts and
+// suspended sellers (docs/08 §3.5, §3.7).
+async function hiddenSellerIds(): Promise<ObjectId[]> {
   const db = getDb();
   const ids = new Map<string, ObjectId>();
   for (const name of ['users', 'user'] as const) {
-    const banned = await db
+    const hidden = await db
       .collection<UserSummaryDocument>(name)
-      .find({ isBanned: true }, { projection: { _id: 1 } })
+      .find(
+        {
+          $or: [
+            { isBanned: true },
+            { role: 'seller', sellerStatus: 'suspended' },
+          ],
+        },
+        { projection: { _id: 1 } },
+      )
       .toArray();
-    for (const doc of banned) ids.set(doc._id.toHexString(), doc._id);
+    for (const doc of hidden) ids.set(doc._id.toHexString(), doc._id);
   }
   return [...ids.values()];
 }
@@ -372,7 +383,7 @@ export async function browseListings(
 ): Promise<{ data: ListingResponse[]; meta: PaginationMeta }> {
   const conditions: Document[] = [{ status: 'approved' }, { isDeleted: false }];
 
-  const banned = await bannedSellerIds();
+  const banned = await hiddenSellerIds();
   if (banned.length > 0) {
     conditions.push({ sellerId: { $nin: banned } });
   }
@@ -409,7 +420,7 @@ export async function browseListings(
 
 export async function getListingLocations(): Promise<string[]> {
   const conditions: Document[] = [{ status: 'approved' }, { isDeleted: false }];
-  const banned = await bannedSellerIds();
+  const banned = await hiddenSellerIds();
   if (banned.length > 0) conditions.push({ sellerId: { $nin: banned } });
 
   const rows = await listings()
@@ -449,7 +460,12 @@ export async function getListingById(
   if (isPubliclyVisible) {
     const sellers = await fetchUsersByIds([listing.sellerId]);
     const sellerDoc = sellers.get(listing.sellerId.toHexString());
-    if (sellerDoc?.isBanned && !isOwner && !isAdmin) {
+    if (
+      sellerDoc &&
+      (sellerDoc.isBanned || sellerDoc.sellerStatus === 'suspended') &&
+      !isOwner &&
+      !isAdmin
+    ) {
       throw new AppError('Listing not found', 404);
     }
     const incremented = await listings().findOneAndUpdate(

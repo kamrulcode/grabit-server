@@ -1,13 +1,24 @@
-// Seller-application endpoint definitions: paths and middleware chain.
-// Application creation only for now (docs/08 §4.1); the review queue and
-// approve/reject actions land with the seller-applications phase.
+// Seller-application endpoint definitions: paths and middleware chain
+// (docs/08 §4). /me is registered before /:id.
 
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { authorize } from '../../middlewares/role.middleware.js';
 import { validateRequest } from '../../middlewares/validate-request.middleware.js';
-import { createSellerApplicationHandler } from './seller-application.controller.js';
-import { createSellerApplicationBodySchema } from './seller-application.validation.js';
+import {
+  approveSellerApplicationHandler,
+  createSellerApplicationHandler,
+  getMySellerApplicationHandler,
+  getSellerApplicationHandler,
+  listSellerApplicationsHandler,
+  rejectSellerApplicationHandler,
+} from './seller-application.controller.js';
+import {
+  createSellerApplicationBodySchema,
+  listSellerApplicationsQuerySchema,
+  rejectSellerApplicationBodySchema,
+  sellerApplicationIdParamSchema,
+} from './seller-application.validation.js';
 
 const router = Router();
 
@@ -19,6 +30,48 @@ router.post(
   authorize('user', 'seller'),
   validateRequest({ body: createSellerApplicationBodySchema }),
   createSellerApplicationHandler,
+);
+
+router.get(
+  '/me',
+  authenticate,
+  authorize('user', 'seller'),
+  getMySellerApplicationHandler,
+);
+
+router.get(
+  '/',
+  authenticate,
+  authorize('admin'),
+  validateRequest({ query: listSellerApplicationsQuerySchema }),
+  listSellerApplicationsHandler,
+);
+
+router.get(
+  '/:id',
+  authenticate,
+  authorize('admin'),
+  validateRequest({ params: sellerApplicationIdParamSchema }),
+  getSellerApplicationHandler,
+);
+
+router.patch(
+  '/:id/approve',
+  authenticate,
+  authorize('admin'),
+  validateRequest({ params: sellerApplicationIdParamSchema }),
+  approveSellerApplicationHandler,
+);
+
+router.patch(
+  '/:id/reject',
+  authenticate,
+  authorize('admin'),
+  validateRequest({
+    params: sellerApplicationIdParamSchema,
+    body: rejectSellerApplicationBodySchema,
+  }),
+  rejectSellerApplicationHandler,
 );
 
 export const sellerApplicationRouter = router;

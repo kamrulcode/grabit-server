@@ -8,6 +8,7 @@ import { env } from './config/env.js';
 import { ensureCategoryIndexes } from './modules/categories/category.service.js';
 import { ensureListingIndexes } from './modules/listings/listing.service.js';
 import { ensureSellerApplicationIndexes } from './modules/seller-applications/seller-application.service.js';
+import { ensureUserIndexes } from './modules/users/user.service.js';
 
 let server: Server | undefined;
 
@@ -17,6 +18,7 @@ async function bootstrap(): Promise<void> {
     ensureCategoryIndexes(),
     ensureListingIndexes(),
     ensureSellerApplicationIndexes(),
+    ensureUserIndexes(),
   ]);
 
   server = app.listen(env.PORT, () => {

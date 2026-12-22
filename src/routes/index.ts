@@ -6,6 +6,8 @@ import { pingDb } from '../config/db.js';
 import { categoryRouter } from '../modules/categories/category.routes.js';
 import { listingRouter } from '../modules/listings/listing.routes.js';
 import { sellerApplicationRouter } from '../modules/seller-applications/seller-application.routes.js';
+import { uploadRouter } from '../modules/uploads/upload.routes.js';
+import { userRouter } from '../modules/users/user.routes.js';
 import { catchAsync } from '../utils/catch-async.js';
 import { sendResponse, type ApiErrorResponse } from '../utils/api-response.js';
 
@@ -34,5 +36,7 @@ router.get('/health', healthHandler);
 router.use('/categories', categoryRouter);
 router.use('/listings', listingRouter);
 router.use('/seller-applications', sellerApplicationRouter);
+router.use('/users', userRouter);
+router.use('/uploads', uploadRouter);
 
 export const apiRouter = router;
