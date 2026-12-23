@@ -43,7 +43,9 @@ let disconnect: () => Promise<void>;
 let envModule: typeof import('../src/config/env.js');
 
 // --- Gemini stub ---------------------------------------------------------------
-type GeminiMode = 'ok' | 'http500' | 'auth' | 'quota' | 'timeout' | 'safety' | 'empty';
+type GeminiMode =
+  | 'ok' | 'http500' | 'overloaded' | 'auth' | 'badkey' | 'retired'
+  | 'quota' | 'timeout' | 'network' | 'safety' | 'empty';
 let geminiMode: GeminiMode = 'ok';
 let geminiCalls = 0;
 let lastGeminiBody: any = null;
@@ -58,8 +60,31 @@ function geminiResponse(body: any): Response {
   if (geminiMode === 'auth') {
     return new Response(JSON.stringify({ error: { message: 'API key not valid. key=SECRETLEAK' } }), { status: 403 });
   }
+  if (geminiMode === 'overloaded') {
+    return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE', message: 'high demand' } }), { status: 503 });
+  }
+  if (geminiMode === 'badkey') {
+    return new Response(
+      JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } }),
+      { status: 400 },
+    );
+  }
+  if (geminiMode === 'retired') {
+    return new Response(
+      JSON.stringify({ error: { status: 'NOT_FOUND', message: 'This model is no longer available to new users. key=test-gemini-key' } }),
+      { status: 404 },
+    );
+  }
   if (geminiMode === 'quota') {
-    return new Response('quota', { status: 429 });
+    return new Response(
+      JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded', details: [{ retryDelay: '34s' }] } }),
+      { status: 429 },
+    );
+  }
+  if (geminiMode === 'network') {
+    return Promise.reject(
+      Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }),
+    ) as never;
   }
   if (geminiMode === 'timeout') {
     return Promise.reject(
@@ -118,12 +143,6 @@ before(async () => {
   globalThis.fetch = (async (input: any, init?: any) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.includes('generativelanguage.googleapis.com')) {
-      if (url.endsWith('/models')) {
-        return new Response(JSON.stringify({ models: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
       let parsed: any = null;
       try {
         parsed = JSON.parse(init?.body ?? 'null');
@@ -211,7 +230,7 @@ async function chat(message: string, who?: Who, history?: unknown[]) {
     body: JSON.stringify(history ? { message, history } : { message }),
   });
   const json: any = await res.json().catch(() => null);
-  return { status: res.status, data: json?.data, json };
+  return { status: res.status, headers: res.headers, data: json?.data, json };
 }
 
 function systemText(): string {
@@ -247,7 +266,7 @@ test('grounded happy path: extraction, retrieval, safe context, real cards', asy
   assert.ok(!sys.includes('gatewayResponse'), 'no internal fields');
   // Generation config per docs/12 §5.
   assert.equal(lastGeminiBody.generationConfig.temperature, 0.3);
-  assert.equal(lastGeminiBody.generationConfig.maxOutputTokens, 400);
+  assert.equal(lastGeminiBody.generationConfig.maxOutputTokens, 1024);
   const contents = lastGeminiBody.contents;
   assert.equal(contents[contents.length - 1].parts[0].text, 'I need a used iPhone under 30,000 BDT in Dhaka');
 });
@@ -303,11 +322,11 @@ test('validation: message length and history caps are 422', async () => {
   );
 });
 
-test('gemini failures degrade gracefully: 503 + generic message + real listings', async () => {
+test('gemini failures degrade gracefully: generic message + real listings', async () => {
   geminiMode = 'http500';
   geminiCalls = 0;
   const res = await chat('used iPhone in Dhaka', 'buyer2');
-  assert.equal(res.status, 503, JSON.stringify(res.json));
+  assert.equal(res.status, 502, JSON.stringify(res.json));
   assert.equal(res.json.success, false);
   assert.equal(res.json.message, 'The assistant is unavailable right now.');
   assert.equal(geminiCalls, 2, 'one retry on 5xx');
@@ -322,12 +341,15 @@ test('gemini failures degrade gracefully: 503 + generic message + real listings'
 
   geminiMode = 'timeout';
   const timeoutRes = await chat('used iPhone in Dhaka', 'buyer2');
-  assert.equal(timeoutRes.status, 503);
-  assert.equal(timeoutRes.json.message, 'The assistant is unavailable right now.');
+  assert.equal(timeoutRes.status, 504);
+  assert.equal(timeoutRes.json.message, 'The assistant is taking too long. Try again?');
 
   geminiMode = 'quota';
   const quotaRes = await chat('used iPhone in Dhaka', 'buyer2');
-  assert.equal(quotaRes.status, 503);
+  assert.equal(quotaRes.status, 429);
+  assert.match(quotaRes.json.message, /busy right now/);
+  assert.equal(quotaRes.headers.get('retry-after'), '34');
+  assert.equal(quotaRes.data.suggestedListings.length, 1);
 
   geminiMode = 'safety';
   const safety = await chat('used iPhone in Dhaka', 'buyer2');
@@ -338,6 +360,71 @@ test('gemini failures degrade gracefully: 503 + generic message + real listings'
   geminiMode = 'ok';
 });
 
+test('each provider failure has its own status, one log line and no leak', async () => {
+  const logged: string[] = [];
+  const realError = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.join(' '));
+  try {
+    for (const [mode, status, code, calls] of [
+      ['retired', 502, 'AI_MODEL_NOT_FOUND', 1],
+      ['badkey', 503, 'AI_AUTH_FAILED', 1],
+      ['overloaded', 503, 'AI_OVERLOADED', 2],
+      ['network', 502, 'AI_NETWORK_ERROR', 2],
+      ['empty', 502, 'AI_EMPTY_RESPONSE', 1],
+    ] as const) {
+      geminiMode = mode;
+      geminiCalls = 0;
+      logged.length = 0;
+      const res = await chat('used iPhone in Dhaka', 'admin');
+      assert.equal(res.status, status, `${mode}: ${JSON.stringify(res.json)}`);
+      assert.equal(geminiCalls, calls, `${mode}: attempts`);
+      assert.equal(res.data.suggestedListings.length, 1, `${mode}: listings kept`);
+      assert.ok(logged.some((line) => line.startsWith(`${code}: `)), `${mode}: ${logged.join(' | ')}`);
+      assert.ok(!logged.join(' ').includes('test-gemini-key'), 'key never logged');
+      assert.ok(!JSON.stringify(res.json).includes('no longer available'), 'provider text stays server-side');
+    }
+    geminiMode = 'retired';
+    const health = await realFetch(`${apiUrl}/ai/health`, {
+      headers: { Authorization: `Bearer ${tokens.admin}` },
+    });
+    assert.equal(health.status, 503, 'a retired model is unhealthy even with a valid key');
+  } finally {
+    console.error = realError;
+    geminiMode = 'ok';
+  }
+});
+
+test('greetings and category questions search for nothing irrelevant', async () => {
+  geminiMode = 'ok';
+  for (const message of ['Hello, how are you?', 'Which categories do you have?']) {
+    const res = await chat(message, 'admin');
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.deepEqual(res.data.suggestedListings, [], message);
+    assert.ok(systemText().includes('Electronics, Furniture'), 'category names reach the model');
+  }
+  // The "s" left over from "what's" must not match every listing.
+  const desk = await chat("what's a good desk?", 'admin');
+  assert.deepEqual(desk.data.suggestedListings.map((l: any) => l.title), ['Walnut desk']);
+  const browse = await chat('recommend something', 'admin');
+  assert.equal(browse.data.suggestedListings.length, 4, 'every visible listing, none hidden');
+});
+
+test('compound category names, plurals and budgets are understood', async () => {
+  const { extractConstraints } = await import('../src/modules/ai-assistant/ai-assistant.service.js');
+  const electronics = { _id: electronicsId, name: 'Electronics and Gadgets', slug: 'electronics-and-gadgets' };
+  const toys = { _id: furnitureId, name: 'Toys and Baby Products', slug: 'toys-and-baby-products' };
+  const extract = (message: string) => extractConstraints(message, [electronics, toys], []);
+
+  for (const message of ['What electronics do you have?', 'show me a gadget']) {
+    assert.equal(extract(message).categoryId, electronicsId, message);
+    assert.deepEqual(extract(message).keywords, [], message);
+  }
+  assert.equal(extract('anything for a baby?').categoryId, furnitureId);
+  assert.deepEqual(extract('any chairs, budget is 3000 taka').keywords, ['chair']);
+  assert.equal(extract('any chairs, budget is 3000 taka').maxPriceBdt, 3000);
+  assert.deepEqual(extract('used phone under 30k').keywords, ['phone']);
+});
+
 test('missing API key is a generic 503; health endpoint gates on admin', async () => {
   const original = (envModule.env as any).GEMINI_API_KEY;
   (envModule.env as any).GEMINI_API_KEY = undefined;
@@ -346,6 +433,8 @@ test('missing API key is a generic 503; health endpoint gates on admin', async (
     assert.equal(res.status, 503);
     assert.equal(res.json.message, 'The assistant is unavailable right now.');
     assert.ok(!JSON.stringify(res.json).toLowerCase().includes('api key'));
+    assert.equal(res.data.suggestedListings.length, 1, 'recommendations survive without a key');
+    assert.equal(res.data.suggestedCategories[0].slug, 'electronics');
 
     const headers = { Authorization: `Bearer ${tokens.admin}` };
     const healthRes = await realFetch(`${apiUrl}/ai/health`, { headers });
