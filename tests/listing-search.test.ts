@@ -161,6 +161,7 @@ before(async () => {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGODB_URI: uri,
+    MONGODB_DB_NAME: new URL(uri).pathname.slice(1),
     CLOUDINARY_CLOUD_NAME: 'test-cloud',
     CLOUDINARY_API_KEY: 'test-key',
     CLOUDINARY_API_SECRET: 'test-secret',

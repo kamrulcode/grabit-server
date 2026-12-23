@@ -77,6 +77,8 @@ payment tampering, concurrent duplicates, CORS and malformed input.
 | Variable | Needed for |
 |---|---|
 | `MONGODB_URI` | **Required.** The only variable the server will not start without |
+| `MONGODB_DB_NAME` | Database to use, whatever the URI names (default `grabit`). Must match the client's |
+| `MONGODB_MAX_POOL_SIZE` | Most connections one process opens (default 10) |
 | `CLIENT_ORIGIN` | CORS and Socket.IO allow-list, comma separated. The first entry is used for payment redirects and email links |
 | `BETTER_AUTH_URL` | Verifying sign-ins. Must equal the client's Better Auth URL exactly |
 | `CLOUDINARY_*` | Uploads |
@@ -143,6 +145,13 @@ works, including Socket.IO.
 
 - Build command `npm install && npm run build`, start command `npm start`, health check `/health`.
 - Set the variables above, with `NODE_ENV=production`.
+- On a VPS, run `npm start` under a process manager (systemd or pm2), allow the
+  server's address in Atlas network access, and stop it with `SIGTERM` so
+  requests finish before the database connection closes.
+
+The process keeps one MongoDB client. The driver reconnects it after an
+interruption; meanwhile requests that need the database fail, and they work
+again without a restart.
 
 **Vercel** also runs the REST API: it uses `src/app.ts`, which opens the
 database connection and builds indexes on the first request. Differences:
@@ -155,7 +164,7 @@ database connection and builds indexes on the first request. Differences:
 
 After deploying, set the client's API base URL to `https://<host>/api/v1`, add
 the client's domain to `CLIENT_ORIGIN`, and allow the host in MongoDB Atlas
-network access.
+network access (`0.0.0.0/0` on Vercel, which has no fixed outbound IP).
 
 ## Accounts for testing
 

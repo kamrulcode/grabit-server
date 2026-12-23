@@ -110,6 +110,7 @@ before(async () => {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGODB_URI: uri,
+    MONGODB_DB_NAME: new URL(uri).pathname.slice(1),
     BETTER_AUTH_URL: issuer,
     GEMINI_API_KEY: 'test-gemini-key',
   });

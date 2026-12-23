@@ -46,6 +46,10 @@ const envSchema = z.object({
       { message: 'MONGODB_URI must start with mongodb:// or mongodb+srv://' },
     ),
   CLIENT_ORIGIN: commaSeparatedOrigins,
+  // Database holding the data, whatever the URI names (default "grabit"), and
+  // the most connections one process may open (default 10).
+  MONGODB_DB_NAME: z.string().min(1).optional(),
+  MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(1).max(500).optional(),
   // Number of reverse proxies in front of the server (default 1 on Vercel or
   // in production, 0 otherwise).
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),

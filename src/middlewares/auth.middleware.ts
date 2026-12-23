@@ -5,7 +5,12 @@
 // the token payload is a fast path, never the authority.
 
 import { ObjectId } from 'mongodb';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import {
+  createRemoteJWKSet,
+  errors,
+  jwtVerify,
+  type JWTPayload,
+} from 'jose';
 import type { NextFunction, Request, Response } from 'express';
 import { getDb } from '../config/db.js';
 import { env } from '../config/env.js';
@@ -89,6 +94,16 @@ async function verifyBearerToken(req: Request): Promise<AuthenticatedUser> {
   return verifyAccessToken(header.slice(7));
 }
 
+// The keys could not be fetched, which says nothing about the token: a network
+// failure, a timeout, or an error answer from the app that publishes them.
+function isKeyFetchFailure(error: unknown): boolean {
+  return (
+    !(error instanceof errors.JOSEError) ||
+    error instanceof errors.JWKSTimeout ||
+    error.code === 'ERR_JOSE_GENERIC'
+  );
+}
+
 // Shared by the REST bearer check and Socket.IO handshake auth, which
 // carries the same Better Auth JWT (in handshake auth or the header).
 export async function verifyAccessToken(
@@ -102,6 +117,11 @@ export async function verifyAccessToken(
     }));
   } catch (error) {
     if (error instanceof AppError) throw error;
+    // A 401 here would sign the user out over an outage.
+    if (isKeyFetchFailure(error)) {
+      console.error(`Could not fetch the JWKS (${(error as Error).name})`);
+      throw new AppError('Service unavailable', 503);
+    }
     throw new AppError('Unauthorized', 401);
   }
 

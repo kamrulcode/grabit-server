@@ -40,7 +40,11 @@ const slugIndexIsUnique = async () =>
   );
 
 before(async () => {
-  Object.assign(process.env, { NODE_ENV: 'test', MONGODB_URI: uri });
+  Object.assign(process.env, {
+    NODE_ENV: 'test',
+    MONGODB_URI: uri,
+    MONGODB_DB_NAME: new URL(uri).pathname.slice(1),
+  });
   client = await new MongoClient(uri).connect();
   db = client.db();
   // Duplicates make the first unique-index build fail.

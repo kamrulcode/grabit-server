@@ -118,6 +118,7 @@ before(async () => {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGODB_URI: uri,
+    MONGODB_DB_NAME: new URL(uri).pathname.slice(1),
     BETTER_AUTH_URL: issuer,
     SSLCOMMERZ_STORE_ID: 'test-store',
     SSLCOMMERZ_STORE_PASSWORD: STORE_PASSWORD,

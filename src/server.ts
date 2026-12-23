@@ -1,14 +1,16 @@
 // Server startup entrypoint (listen and graceful shutdown), kept separate
 // from app.ts (docs/02 §3.2, docs/03 §3).
 
-import { createServer, type Server } from 'node:http';
+import { createServer } from 'node:http';
+import type { Server as SocketServer } from 'socket.io';
 import app from './app.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { env } from './config/env.js';
 import { ensureIndexes } from './config/indexes.js';
 import { initSocketServer } from './modules/messaging/socket.js';
 
-let server: Server | undefined;
+let io: SocketServer | undefined;
+let stopping = false;
 
 async function bootstrap(): Promise<void> {
   await connectDb();
@@ -16,14 +18,16 @@ async function bootstrap(): Promise<void> {
 
   // HTTP server shared by Express and Socket.IO (messaging).
   const httpServer = createServer(app);
-  initSocketServer(httpServer);
+  io = initSocketServer(httpServer);
 
-  server = httpServer.listen(env.PORT, () => {
+  httpServer.listen(env.PORT, () => {
     console.log(`Server listening on port ${env.PORT} (${env.NODE_ENV})`);
   });
 }
 
 async function gracefulShutdown(signal: string): Promise<void> {
+  if (stopping) return;
+  stopping = true;
   console.log(`${signal} received, shutting down gracefully...`);
 
   const forceExitTimer = setTimeout(() => {
@@ -32,14 +36,12 @@ async function gracefulShutdown(signal: string): Promise<void> {
   }, 10000);
   forceExitTimer.unref();
 
-  if (!server) {
-    process.exit(0);
-  }
-
-  server.close(async () => {
-    await disconnectDb();
-    process.exit(0);
-  });
+  // Closing Socket.IO drops its sockets, which would otherwise hold the HTTP
+  // server open, then waits for requests in flight. Only then is the database
+  // let go.
+  await io?.close();
+  await disconnectDb();
+  process.exit(0);
 }
 
 process.on('SIGTERM', () => {
