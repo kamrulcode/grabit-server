@@ -21,7 +21,11 @@ import { ObjectId, type Collection, type Document } from 'mongodb';
 import SSLCommerzPayment from 'sslcommerz-lts';
 import { getDb } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { formatBdt, type ListingDocument } from '../listings/listing.service.js';
+import {
+  formatBdt,
+  isSellerHidden,
+  type ListingDocument,
+} from '../listings/listing.service.js';
 import type { OrderDocument } from '../orders/order.service.js';
 import type { PromotionDocument } from '../promotions/promotion.service.js';
 import {
@@ -48,6 +52,9 @@ export interface PaymentDocument {
   type: 'payment' | 'refund' | 'promotion';
   gatewayResponse?: Record<string, unknown>;
   bankTranId?: string;
+  // The gateway confirmed the money but nothing could be settled with it:
+  // an admin has to return it from the gateway's merchant panel.
+  needsReconciliation?: boolean;
   buyerId?: ObjectId; // denormalised for the admin ledger (docs/07 §3.5)
   sellerId?: ObjectId;
   createdAt: Date;
@@ -201,6 +208,19 @@ function hasValidSignature(callback: GatewayCallback): boolean {
   return md5(sign).toLowerCase() === callback.verifySign.toLowerCase();
 }
 
+function verifiedAmountMatches(
+  validation: Record<string, unknown>,
+  expectedPoisha: number,
+): boolean {
+  const currencyOk =
+    validation.currency === undefined ||
+    String(validation.currency).toUpperCase() === 'BDT';
+  return (
+    currencyOk &&
+    Math.round(Number(validation.amount) * 100) === expectedPoisha
+  );
+}
+
 async function notifyUser(
   recipientId: ObjectId,
   type: string,
@@ -295,9 +315,14 @@ export async function initPaymentSession(
   const listing = await getDb()
     .collection<ListingDocument>('listings')
     .findOne({ _id: order.listingId });
-  if (!listing || listing.isDeleted || listing.status !== 'approved') {
-    // Sold (possibly to another buyer with their own pending order) or
-    // withdrawn while this order sat unpaid.
+  if (
+    !listing ||
+    listing.isDeleted ||
+    listing.status !== 'approved' ||
+    (await isSellerHidden(listing.sellerId))
+  ) {
+    // Sold (possibly to another buyer with their own pending order),
+    // withdrawn, or the seller was banned/suspended while this sat unpaid.
     throw new AppError(
       listing?.status === 'sold'
         ? 'This item has just been sold'
@@ -456,6 +481,29 @@ function baseResult(
   };
 }
 
+// Records gateway-confirmed money that could not be settled. Returns false
+// when a concurrent delivery already settled the payment.
+async function holdForReconciliation(
+  payment: PaymentDocument,
+  validation: Record<string, unknown>,
+): Promise<boolean> {
+  const held = await payments().findOneAndUpdate(
+    { _id: payment._id, status: { $in: ['pending', 'failed'] } },
+    {
+      $set: {
+        gatewayResponse: validation,
+        needsReconciliation: true,
+        updatedAt: new Date(),
+      } as Document,
+    },
+  );
+  return held !== null;
+}
+
+// The gateway library builds the validation URL by string concatenation, so
+// an unchecked val_id could append its own store credentials and cut ours off.
+const VALIDATION_ID_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+
 // Step 2 shared by order and promotion settlement: call the gateway's
 // own validation API. Its response is the only input allowed to advance
 // a payment to paid.
@@ -463,8 +511,8 @@ async function fetchGatewayValidation(
   payment: PaymentDocument,
   callback: GatewayCallback,
 ): Promise<Record<string, unknown>> {
-  if (!callback.valId) {
-    throw new AppError('Missing payment validation id', 400);
+  if (!callback.valId || !VALIDATION_ID_PATTERN.test(callback.valId)) {
+    throw new AppError('Missing or invalid payment validation id', 400);
   }
   try {
     const response = await createGateway().validate({ val_id: callback.valId });
@@ -531,9 +579,8 @@ export async function verifyAndSettlePayment(
 
   const validationStatus = String(validation.status ?? '').toUpperCase();
   const isValid = validationStatus === 'VALID' || validationStatus === 'VALIDATED';
-  const tranMismatch =
-    validation.tran_id !== undefined &&
-    String(validation.tran_id) !== payment.transactionId;
+  // A response that does not name this transaction proves nothing about it.
+  const tranMismatch = String(validation.tran_id) !== payment.transactionId;
 
   if (!isValid || tranMismatch) {
     await markPaymentFailed(payment, order, validation);
@@ -544,24 +591,18 @@ export async function verifyAndSettlePayment(
     };
   }
 
-  // 3 — Verified amount must equal the database amount (poisha). A
-  // mismatch is treated as tampering: never mark paid.
-  if (validation.amount !== undefined) {
-    const verifiedPoisha = Math.round(Number(validation.amount) * 100);
-    const currencyOk =
-      validation.currency === undefined ||
-      String(validation.currency).toUpperCase() === 'BDT';
-    if (!Number.isFinite(verifiedPoisha) || verifiedPoisha !== order.amount || !currencyOk) {
-      console.error(
-        `Payment amount mismatch for transaction ${payment.transactionId}: gateway=${String(validation.amount)} ${String(validation.currency ?? '')} order=${order.amount}; rejected.`,
-      );
-      await markPaymentFailed(payment, order, validation);
-      return {
-        ...baseResult('amount_mismatch', payment, order),
-        paymentStatus: 'failed',
-        orderStatus: 'pending',
-      };
-    }
+  // 3 — Verified amount must equal the database amount (poisha). A missing
+  // or different amount is treated as tampering: never mark paid.
+  if (!verifiedAmountMatches(validation, order.amount)) {
+    console.error(
+      `Payment amount mismatch for transaction ${payment.transactionId}: gateway=${String(validation.amount)} ${String(validation.currency ?? '')} order=${order.amount}; rejected.`,
+    );
+    await markPaymentFailed(payment, order, validation);
+    return {
+      ...baseResult('amount_mismatch', payment, order),
+      paymentStatus: 'failed',
+      orderStatus: 'pending',
+    };
   }
 
   // 5 — Order must still be payable. Money against a dead order is surfaced
@@ -587,10 +628,13 @@ export async function verifyAndSettlePayment(
     console.error(
       `Verified payment ${payment.transactionId} arrived for a non-payable order ${order._id.toHexString()} (status=${order.status}, paymentStatus=${order.paymentStatus}); held for reconciliation.`,
     );
-    await payments().findOneAndUpdate(
-      { _id: payment._id, status: 'pending' },
-      { $set: { gatewayResponse: validation, updatedAt: new Date() } as Document },
-    );
+    if (!(await holdForReconciliation(payment, validation))) {
+      return {
+        ...baseResult('already_paid', payment, order),
+        paymentStatus: 'paid',
+        orderStatus: 'confirmed',
+      };
+    }
     return baseResult('order_conflict', payment, order);
   }
 
@@ -667,6 +711,7 @@ export async function verifyAndSettlePayment(
       console.error(
         `Settlement conflict for transaction ${payment.transactionId}: ${error.message}`,
       );
+      await holdForReconciliation(payment, validation);
       return baseResult('order_conflict', payment, order);
     }
     throw error;
@@ -771,9 +816,7 @@ async function settlePromotionPayment(
   const validation = await fetchGatewayValidation(payment, callback);
   const validationStatus = String(validation.status ?? '').toUpperCase();
   const isValid = validationStatus === 'VALID' || validationStatus === 'VALIDATED';
-  const tranMismatch =
-    validation.tran_id !== undefined &&
-    String(validation.tran_id) !== payment.transactionId;
+  const tranMismatch = String(validation.tran_id) !== payment.transactionId;
 
   const markPromotionFailed = async () => {
     const now = new Date();
@@ -797,21 +840,15 @@ async function settlePromotionPayment(
     });
   }
 
-  if (validation.amount !== undefined) {
-    const verifiedPoisha = Math.round(Number(validation.amount) * 100);
-    const currencyOk =
-      validation.currency === undefined ||
-      String(validation.currency).toUpperCase() === 'BDT';
-    if (!Number.isFinite(verifiedPoisha) || verifiedPoisha !== payment.amount || !currencyOk) {
-      console.error(
-        `Promotion amount mismatch for transaction ${payment.transactionId}: gateway=${String(validation.amount)} expected=${payment.amount}; rejected.`,
-      );
-      await markPromotionFailed();
-      return promotionResult('amount_mismatch', payment, promotion, {
-        paymentStatus: 'failed',
-        orderStatus: 'failed',
-      });
-    }
+  if (!verifiedAmountMatches(validation, payment.amount)) {
+    console.error(
+      `Promotion amount mismatch for transaction ${payment.transactionId}: gateway=${String(validation.amount)} expected=${payment.amount}; rejected.`,
+    );
+    await markPromotionFailed();
+    return promotionResult('amount_mismatch', payment, promotion, {
+      paymentStatus: 'failed',
+      orderStatus: 'failed',
+    });
   }
 
   const listing = await getDb()
@@ -831,8 +868,10 @@ async function settlePromotionPayment(
         { featuredUntil: { $gt: now } },
       ],
     });
+  // 'failed' stays payable: a fail callback can arrive before the
+  // authoritative success.
   const payable =
-    promotion.status === 'pending' &&
+    (promotion.status === 'pending' || promotion.status === 'failed') &&
     listing !== null &&
     !listing.isDeleted &&
     listing.status === 'approved' &&
@@ -843,10 +882,12 @@ async function settlePromotionPayment(
     console.error(
       `Verified promotion payment ${payment.transactionId} arrived for a non-payable promotion ${promotion._id.toHexString()} (promotion=${promotion.status}, listing=${listing?.status ?? 'missing'}, activeFeatured=${activeFeatured}); held for reconciliation.`,
     );
-    await payments().findOneAndUpdate(
-      { _id: payment._id, status: 'pending' },
-      { $set: { gatewayResponse: validation, updatedAt: now } as Document },
-    );
+    if (!(await holdForReconciliation(payment, validation))) {
+      return promotionResult('already_paid', payment, promotion, {
+        paymentStatus: 'paid',
+        orderStatus: 'paid',
+      });
+    }
     return promotionResult('order_conflict', payment, promotion);
   }
 
@@ -880,7 +921,7 @@ async function settlePromotionPayment(
       const updatedPromotion = await getDb()
         .collection<PromotionDocument>('promotions')
         .findOneAndUpdate(
-          { _id: promotion._id, status: 'pending' },
+          { _id: promotion._id, status: { $in: ['pending', 'failed'] } },
           {
             $set: {
               status: 'paid',
@@ -911,6 +952,7 @@ async function settlePromotionPayment(
       console.error(
         `Promotion settlement conflict for transaction ${payment.transactionId}: ${error.message}`,
       );
+      await holdForReconciliation(payment, validation);
       return promotionResult('order_conflict', payment, promotion);
     }
     throw error;
@@ -947,12 +989,27 @@ async function settlePromotionPayment(
 // Fail / cancel callbacks (docs/08 §8.3) — these never mark anything paid.
 // ---------------------------------------------------------------------------
 
+// The fail callback is unauthenticated, so only the gateway's own status
+// fields are stored, never the whole posted body.
+function failureSummary(
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  const summary: Record<string, unknown> = {};
+  for (const key of ['status', 'error', 'failedreason', 'tran_id', 'tran_date']) {
+    if (body[key] !== undefined) summary[key] = String(body[key]).slice(0, 200);
+  }
+  return summary;
+}
+
 export async function handleFailCallback(
   callback: GatewayCallback,
 ): Promise<SettleResult> {
   if (!callback.tranId) throw new AppError('Missing transaction id', 400);
   const payment = await loadPaymentByTransactionId(callback.tranId);
   if (!payment) throw new AppError('Payment transaction not found', 404);
+  if (!hasValidSignature(callback)) {
+    throw new AppError('Invalid payment signature', 400);
+  }
   if (payment.type === 'promotion') {
     const promotion = await getDb()
       .collection<PromotionDocument>('promotions')
@@ -967,7 +1024,13 @@ export async function handleFailCallback(
     const now = new Date();
     await payments().findOneAndUpdate(
       { _id: payment._id, status: 'pending' },
-      { $set: { status: 'failed', gatewayResponse: callback.body, updatedAt: now } as Document },
+      {
+        $set: {
+          status: 'failed',
+          gatewayResponse: failureSummary(callback.body),
+          updatedAt: now,
+        } as Document,
+      },
     );
     await getDb()
       .collection<PromotionDocument>('promotions')
@@ -988,7 +1051,7 @@ export async function handleFailCallback(
     return baseResult('already_paid', payment, order);
   }
 
-  await markPaymentFailed(payment, order, callback.body);
+  await markPaymentFailed(payment, order, failureSummary(callback.body));
   return {
     ...baseResult('failed', payment, order),
     paymentStatus: 'failed',
@@ -1029,14 +1092,17 @@ export async function initiateGatewayRefund(input: {
 }): Promise<Record<string, unknown>> {
   let response: Record<string, unknown> | Error;
   try {
+    // The library puts these straight into a query string.
     response = await createGateway().initiateRefund({
       refund_amount: input.amountPoisha / 100,
-      refund_remarks: input.remarks.slice(0, 255),
-      bank_tran_id: input.bankTranId,
-      refe_id: input.refeId,
+      refund_remarks: encodeURIComponent(input.remarks.slice(0, 255)),
+      bank_tran_id: encodeURIComponent(input.bankTranId),
+      refe_id: encodeURIComponent(input.refeId),
     });
   } catch (error) {
-    console.error('SSLCommerz refund call failed:', error);
+    // Error messages from the HTTP client carry the URL, store password
+    // included, so only the error name is logged.
+    console.error('SSLCommerz refund call failed:', (error as Error)?.name);
     throw new AppError('Gateway refund failed', 502);
   }
   if (
@@ -1045,7 +1111,10 @@ export async function initiateGatewayRefund(input: {
     typeof response !== 'object' ||
     String((response as { status?: unknown }).status ?? '').toUpperCase() !== 'SUCCESS'
   ) {
-    console.error('SSLCommerz refund was not accepted:', response);
+    console.error(
+      'SSLCommerz refund was not accepted:',
+      response instanceof Error ? response.name : response,
+    );
     throw new AppError('Gateway refund failed', 502);
   }
   return response as Record<string, unknown>;
@@ -1066,6 +1135,7 @@ export interface PaymentLedgerEntry {
   type: string;
   buyer: { _id: ObjectId; name?: string; email?: string } | null;
   seller: { _id: ObjectId; name?: string; businessName?: string } | null;
+  needsReconciliation?: boolean;
   createdAt: Date;
 }
 
@@ -1235,6 +1305,9 @@ export async function listPayments(query: ListPaymentsQuery): Promise<{
                 : {}),
             }
           : null,
+        ...(payment.needsReconciliation && payment.status !== 'paid'
+          ? { needsReconciliation: true }
+          : {}),
         createdAt: payment.createdAt,
         // gatewayResponse intentionally never leaves this service in lists.
       };

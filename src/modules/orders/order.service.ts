@@ -19,7 +19,11 @@ import {
   type Document,
 } from 'mongodb';
 import { getDb } from '../../config/db.js';
-import { formatBdt, type ListingDocument } from '../listings/listing.service.js';
+import {
+  formatBdt,
+  isSellerHidden,
+  type ListingDocument,
+} from '../listings/listing.service.js';
 import {
   generateTransactionId,
   initiateGatewayRefund,
@@ -492,7 +496,11 @@ export async function createOrder(
   const listingOid = new ObjectId(input.listingId);
 
   const listing = await listings().findOne({ _id: listingOid });
-  if (!listing || listing.isDeleted) {
+  if (
+    !listing ||
+    listing.isDeleted ||
+    (await isSellerHidden(listing.sellerId))
+  ) {
     throw new AppError('Listing not found', 404);
   }
   if (listing.sellerId.toHexString() === buyerId) {

@@ -3,8 +3,10 @@
 // schema, so the allowlist strips them even if a client sends them.
 
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import {
   booleanQuerySchema,
+  cloudinaryImageUrlSchema,
   limitQuerySchema,
   objectIdSchema,
   pageQuerySchema,
@@ -39,6 +41,15 @@ export const updateMyProfileBodySchema = z
         .optional(),
     ),
     address: z.string().trim().max(200).optional(),
+    profileImage: cloudinaryImageUrlSchema
+      .refine(
+        (value) =>
+          !env.CLOUDINARY_CLOUD_NAME ||
+          (URL.canParse(value) &&
+            new URL(value).pathname.startsWith(`/${env.CLOUDINARY_CLOUD_NAME}/`)),
+        { message: 'Image must come from this site’s uploads' },
+      )
+      .optional(),
     businessName: z.string().trim().min(2).max(80).optional(),
     businessDescription: z.string().trim().min(20).max(500).optional(),
   })

@@ -31,8 +31,11 @@ function handleMulter(
           next(new AppError('Unexpected file field', 422));
           return;
         }
+        next(new AppError('Invalid upload', 422));
+        return;
       }
-      next(error);
+      // Everything else from memory storage is a broken multipart body.
+      next(new AppError('Malformed upload request', 400));
     });
   };
 }

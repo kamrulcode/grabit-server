@@ -36,6 +36,18 @@ function isJsonParseError(error: unknown): boolean {
   );
 }
 
+// body-parser rejections (too large, bad charset, …) are the client's fault
+// and carry their own 4xx status.
+function clientErrorStatus(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null || !('type' in error)) {
+    return null;
+  }
+  const status = (error as { status?: unknown }).status;
+  return typeof status === 'number' && status >= 400 && status < 500
+    ? status
+    : null;
+}
+
 export function globalErrorHandler(
   error: unknown,
   _req: Request,
@@ -72,6 +84,12 @@ export function globalErrorHandler(
   } else if (isJsonParseError(error)) {
     statusCode = 400;
     message = 'Invalid JSON in request body';
+  } else {
+    const status = clientErrorStatus(error);
+    if (status !== null) {
+      statusCode = status;
+      message = status === 413 ? 'Request body is too large' : 'Invalid request';
+    }
   }
 
   if (statusCode >= 500) {

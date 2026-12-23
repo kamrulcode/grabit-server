@@ -2,6 +2,7 @@
 // Creating an application never changes the user's role — approval does.
 
 import { ObjectId, type ClientSession, type Collection, type Document } from 'mongodb';
+import { signDocumentUrl } from '../../config/cloudinary.js';
 import { getDb } from '../../config/db.js';
 import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
@@ -237,6 +238,7 @@ export async function getSellerApplicationById(id: string) {
 
   return {
     ...application,
+    nidOrDocument: signDocumentUrl(application.nidOrDocument),
     applicant: toApplicantSummary(applicants.get(application.userId.toHexString())),
     previousApplications: previousApplications.map(
       ({ nidOrDocument: _omitted, ...rest }) => rest,

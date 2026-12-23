@@ -7,20 +7,32 @@ import { env } from './env.js';
 let client: MongoClient | null = null;
 let database: Db | null = null;
 
-export async function connectDb(): Promise<Db> {
-  if (database) {
-    return database;
-  }
+let connecting: Promise<Db> | null = null;
 
-  client = new MongoClient(env.MONGODB_URI, {
+async function openConnection(): Promise<Db> {
+  const next = new MongoClient(env.MONGODB_URI, {
     serverSelectionTimeoutMS: 5000,
   });
-
-  await client.connect();
-  database = client.db();
-
+  try {
+    await next.connect();
+  } catch (error) {
+    await next.close();
+    throw error;
+  }
+  client = next;
+  database = next.db();
   console.log(`MongoDB connected (database: ${database.databaseName})`);
   return database;
+}
+
+// Concurrent callers share one attempt; a failed attempt is retried by the
+// next caller.
+export function connectDb(): Promise<Db> {
+  if (database) return Promise.resolve(database);
+  connecting ??= openConnection().finally(() => {
+    connecting = null;
+  });
+  return connecting;
 }
 
 export function getDb(): Db {

@@ -4,7 +4,7 @@
 // seller-applications module phase.
 
 import { z } from 'zod';
-import { isCloudinaryImageUrl } from '../../utils/validation.js';
+import { isCloudinaryDocumentUrl } from '../../utils/validation.js';
 
 export const createSellerApplicationBodySchema = z.object({
   businessName: z
@@ -22,15 +22,9 @@ export const createSellerApplicationBodySchema = z.object({
     .trim()
     .min(1)
     .max(2048)
-    .refine(
-      (value) =>
-        isCloudinaryImageUrl(value) &&
-        new URL(value).pathname.includes('/private/'),
-      {
-        message:
-          'Document must be a Cloudinary URL in the private folder',
-      },
-    ),
+    .refine(isCloudinaryDocumentUrl, {
+      message: 'Document must be a Cloudinary URL in the private folder',
+    }),
 });
 
 export const rejectSellerApplicationBodySchema = z.object({

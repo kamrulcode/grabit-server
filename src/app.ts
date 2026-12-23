@@ -6,7 +6,7 @@
 //      → router → notFound → globalErrorHandler (registered last)
 
 import cors from 'cors';
-import express, { type Express } from 'express';
+import express, { type Express, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { env } from './config/env.js';
@@ -14,6 +14,7 @@ import {
   globalErrorHandler,
   notFoundHandler,
 } from './middlewares/error.middleware.js';
+import { ensureDatabase } from './middlewares/database.middleware.js';
 import { mongoSanitize } from './middlewares/mongo-sanitize.middleware.js';
 import { apiRouter, healthHandler } from './routes/index.js';
 import { AppError } from './utils/app-error.js';
@@ -21,6 +22,12 @@ import { AppError } from './utils/app-error.js';
 const app: Express = express();
 
 app.disable('x-powered-by');
+// Behind a host's proxy every client would otherwise share the proxy's IP,
+// and with it one rate-limit bucket.
+app.set(
+  'trust proxy',
+  env.TRUST_PROXY ?? (env.NODE_ENV === 'production' ? 1 : 0),
+);
 
 const corsMiddleware = cors({
   origin(origin, callback) {
@@ -33,6 +40,7 @@ const corsMiddleware = cors({
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['Content-Disposition'],
 });
 
 // Gateway callbacks originate from the gateway's domain (browser form POST
@@ -40,8 +48,11 @@ const corsMiddleware = cors({
 // CORS is what keeps a completed payment from dying on a 403 (docs/11 §9).
 const GATEWAY_CALLBACK =
   /^\/api\/v1\/payments\/(success|fail|cancel|ipn)\/?$/;
+const isGatewayCallback = (req: Request): boolean =>
+  req.method === 'POST' && GATEWAY_CALLBACK.test(req.path);
+
 app.use((req, res, next) => {
-  if (req.method === 'POST' && GATEWAY_CALLBACK.test(req.path)) {
+  if (isGatewayCallback(req)) {
     next();
     return;
   }
@@ -57,10 +68,13 @@ app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
 app.use(mongoSanitize);
 
-app.use(
+// The gateway sends every callback from a few addresses, so callbacks get
+// their own, larger bucket and cannot be starved by ordinary traffic.
+const windowLimit = (limit: number, skip: (req: Request) => boolean) =>
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 300,
+    limit,
+    skip,
     standardHeaders: true,
     legacyHeaders: false,
     handler: (_req, res) => {
@@ -69,11 +83,12 @@ app.use(
         message: 'Too many requests, please try again later.',
       });
     },
-  }),
-);
+  });
+app.use(windowLimit(300, isGatewayCallback));
+app.use(windowLimit(1000, (req) => !isGatewayCallback(req)));
 
-app.get('/health', healthHandler);
-app.use('/api/v1', apiRouter);
+app.get('/health', ensureDatabase, healthHandler);
+app.use('/api/v1', ensureDatabase, apiRouter);
 
 app.use(notFoundHandler);
 app.use(globalErrorHandler);

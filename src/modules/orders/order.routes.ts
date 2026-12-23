@@ -82,6 +82,7 @@ router.patch(
   '/:id/ship',
   authenticate,
   authorize('seller'),
+  requireApprovedSeller,
   validateRequest({
     params: orderIdParamSchema,
     body: shipOrderBodySchema,

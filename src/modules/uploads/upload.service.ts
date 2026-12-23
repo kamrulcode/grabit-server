@@ -124,11 +124,12 @@ export async function uploadDocument(
       },
     ]);
   }
-  // Private, non-public folder: served only to admins through signed URLs
-  // generated at read time (docs/08 §14) — never exposed publicly.
+  // Private delivery type: the stored URL does not open by itself. Admins get
+  // an expiring link generated at read time (docs/08 §14).
   return uploadBuffer(input.buffer, {
     folder: 'grabit/private/docs',
     resourceType: 'auto',
+    deliveryType: 'private',
   });
 }
 
@@ -175,7 +176,11 @@ export async function deleteUpload(
     throw new AppError('Forbidden', 403);
   }
   await assertAssetUnused(publicId);
-  const deleted = await deleteCloudinaryAsset(publicId);
+  // Documents uploaded before they became private keep the 'upload' type.
+  const deleted = publicId.startsWith('grabit/private/docs/')
+    ? (await deleteCloudinaryAsset(publicId, 'private')) ||
+      (await deleteCloudinaryAsset(publicId))
+    : await deleteCloudinaryAsset(publicId);
   if (!deleted) {
     throw new AppError('Upload not found', 404);
   }

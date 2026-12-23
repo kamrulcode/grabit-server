@@ -11,8 +11,12 @@ const commaSeparatedOrigins = z
   .transform((value) =>
     value
       .split(',')
-      .map((origin) => origin.trim().replace(/\/$/, ''))
-      .filter(Boolean),
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+      // The browser's Origin header never has a path or trailing slash.
+      .map((origin) =>
+        URL.canParse(origin) ? new URL(origin).origin : origin,
+      ),
   )
   .refine(
     (origins) =>
@@ -42,6 +46,9 @@ const envSchema = z.object({
       { message: 'MONGODB_URI must start with mongodb:// or mongodb+srv://' },
     ),
   CLIENT_ORIGIN: commaSeparatedOrigins,
+  // Number of reverse proxies in front of the server (default 1 in
+  // production, 0 otherwise).
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
 
   // Better Auth (client app issues tokens; Express verifies them — docs/09)
   BETTER_AUTH_SECRET: z.string().min(1).optional(),
@@ -94,4 +101,36 @@ if (!parsedEnv.success) {
 }
 
 export const env = parsedEnv.data;
+
+// Missing settings that would quietly break a feature in production. Warned
+// rather than fatal so one unconfigured integration cannot take the API down.
+if (env.NODE_ENV === 'production') {
+  const isLocal = (url: string | undefined) =>
+    !url || /\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url);
+  const warnings: string[] = [];
+  if (isLocal(env.BETTER_AUTH_URL)) {
+    warnings.push('BETTER_AUTH_URL is unset or local: sign-in checks will fail');
+  }
+  if (env.CLIENT_ORIGIN.some(isLocal)) {
+    warnings.push('CLIENT_ORIGIN is unset or local: CORS will reject the site');
+  }
+  if (env.SSLCOMMERZ_STORE_ID) {
+    for (const key of [
+      'PAYMENT_SUCCESS_URL',
+      'PAYMENT_FAIL_URL',
+      'PAYMENT_CANCEL_URL',
+      'PAYMENT_IPN_URL',
+    ] as const) {
+      if (isLocal(env[key])) {
+        warnings.push(`${key} is unset or local: the gateway cannot reach it`);
+      }
+    }
+  } else {
+    warnings.push('SSLCOMMERZ_STORE_ID is unset: payments are disabled');
+  }
+  if (!env.CLOUDINARY_CLOUD_NAME) warnings.push('Cloudinary is unset: uploads are disabled');
+  if (!env.GEMINI_API_KEY) warnings.push('GEMINI_API_KEY is unset: the assistant is disabled');
+  if (!env.SMTP_HOST) warnings.push('SMTP_HOST is unset: email notifications are disabled');
+  for (const warning of warnings) console.warn(`[config] ${warning}`);
+}
 export type Env = z.infer<typeof envSchema>;
