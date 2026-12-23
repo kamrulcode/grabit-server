@@ -3,7 +3,7 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: analytics phase.** On top of the foundation (validated env,
+> **Status: AI assistant phase.** On top of the foundation (validated env,
 > MongoDB connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware,
 > error envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded
 > roles), authorization/ownership middleware, category CRUD, the listing APIs
@@ -26,6 +26,12 @@ The full specification lives in [`../docs/`](../docs/README.md); this folder is 
 > seller-application approval statistics and public counters) are computed
 > entirely with MongoDB aggregation pipelines (`$match`/`$group`/`$facet`/
 > `$lookup`/`$project`/`$sort`) — no statistics are calculated client-side.
+> The Grabit Assistant (`POST /ai/chat`) extracts search constraints
+> deterministically, retrieves only approved listings from MongoDB, sends
+> Gemini safe public fields only (key stays server-side), and returns the
+> real listing documents as cards — so the model can never invent a
+> product, price or availability. Rate-limited per user/IP with graceful
+> degradation when the provider fails.
 > Pending listings are never publicly visible; deletes are
 > soft deletes that preserve orders. Remaining feature modules are placeholders.
 

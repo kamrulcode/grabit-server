@@ -3,6 +3,7 @@
 
 import { Router, type RequestHandler } from 'express';
 import { pingDb } from '../config/db.js';
+import { aiAssistantRouter } from '../modules/ai-assistant/ai-assistant.routes.js';
 import { analyticsRouter } from '../modules/analytics/analytics.routes.js';
 import { categoryRouter } from '../modules/categories/category.routes.js';
 import { listingRouter } from '../modules/listings/listing.routes.js';
@@ -39,6 +40,7 @@ const router = Router();
 
 router.get('/health', healthHandler);
 router.use('/analytics', analyticsRouter);
+router.use('/ai', aiAssistantRouter);
 router.use('/categories', categoryRouter);
 router.use('/listings', listingRouter);
 router.use('/orders', orderRouter);

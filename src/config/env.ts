@@ -52,8 +52,10 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().min(1).optional(),
   CLOUDINARY_API_SECRET: z.string().min(1).optional(),
 
-  // AI assistant (backend only — docs/12)
+  // AI assistant (backend only — docs/12). The key must never reach the
+  // browser; all Gemini calls go through this server.
   GEMINI_API_KEY: z.string().min(1).optional(),
+  GEMINI_MODEL: z.string().min(1).optional(),
 
   // Payments: SSLCommerz (docs/02 AD-09)
   SSLCOMMERZ_STORE_ID: z.string().min(1).optional(),
