@@ -9,6 +9,7 @@ import { ensureCategoryIndexes } from './modules/categories/category.service.js'
 import { ensureListingIndexes } from './modules/listings/listing.service.js';
 import { ensureOrderIndexes } from './modules/orders/order.service.js';
 import { ensurePaymentIndexes } from './modules/payments/payment.service.js';
+import { ensureReviewIndexes } from './modules/reviews/review.service.js';
 import { ensureSellerApplicationIndexes } from './modules/seller-applications/seller-application.service.js';
 import { ensureUserIndexes } from './modules/users/user.service.js';
 
@@ -21,6 +22,7 @@ async function bootstrap(): Promise<void> {
     ensureListingIndexes(),
     ensureOrderIndexes(),
     ensurePaymentIndexes(),
+    ensureReviewIndexes(),
     ensureSellerApplicationIndexes(),
     ensureUserIndexes(),
   ]);

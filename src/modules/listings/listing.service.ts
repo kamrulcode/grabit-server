@@ -10,6 +10,7 @@ import { getDb } from '../../config/db.js';
 import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { runInTransaction } from '../../utils/transaction.js';
+import { notifyWishlistPriceDrop } from '../wishlist/wishlist.service.js';
 import { escapeRegExp } from '../../utils/validation.js';
 import type { Role } from '../../middlewares/auth.middleware.js';
 import type {
@@ -691,6 +692,23 @@ export async function updateListing(
     if (!doc) throw staleListing();
     return doc;
   });
+
+  // Price-drop detection: a genuine decrease notifies everyone who saved
+  // this listing (docs/08 §10 wishlist notifications). Best-effort and
+  // after the write commits — notification failures never fail the edit.
+  if (priceChanged && setFields.price !== undefined && setFields.price < existing.price) {
+    try {
+      await notifyWishlistPriceDrop({
+        listingId: oid,
+        listingTitle: updated.title,
+        sellerId: existing.sellerId,
+        oldPricePoisha: existing.price,
+        newPricePoisha: setFields.price,
+      });
+    } catch (error) {
+      console.error('Failed to emit wishlist price-drop notifications:', error);
+    }
+  }
 
   const [response] = await buildResponses([updated], {
     includeRejectionReason: true,

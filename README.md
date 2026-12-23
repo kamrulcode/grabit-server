@@ -3,7 +3,7 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: orders & payments phase.** On top of the foundation (validated env,
+> **Status: reviews & wishlist phase.** On top of the foundation (validated env,
 > MongoDB connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware,
 > error envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded
 > roles), authorization/ownership middleware, category CRUD, the listing APIs
@@ -18,6 +18,10 @@ The full specification lives in [`../docs/`](../docs/README.md); this folder is 
 > (payment paid + order confirmed + listing sold), fail/cancel/IPN
 > callbacks, admin refund with an append-only ledger, and receipts. Order
 > `status` and `paymentStatus` are maintained separately throughout.
+> Reviews are one-per-delivered-order (unique index) with the seller's
+> cached rating recomputed on every write, and the token-scoped wishlist
+> (`users.wishlist` array) generates `price_drop` notifications to saved
+> items' owners when a listing's price decreases.
 > Pending listings are never publicly visible; deletes are
 > soft deletes that preserve orders. Remaining feature modules are placeholders.
 
