@@ -259,7 +259,9 @@ function isTextIndexError(error: unknown): boolean {
 
 // Text search condition: $text when the text index exists (ensured at server
 // startup), otherwise an escaped case-insensitive regex over title/description
-// so search still works (and matches partial words) without the index.
+// so search still works (and matches partial words) without the index. The
+// fallback mirrors $text's default OR semantics term-by-term instead of
+// requiring the whole phrase to appear contiguously.
 async function searchCondition(search: string): Promise<Document> {
   try {
     await listings().findOne(
@@ -269,12 +271,18 @@ async function searchCondition(search: string): Promise<Document> {
     return { $text: { $search: search } };
   } catch (error) {
     if (!isTextIndexError(error)) throw error;
-    const regex = escapeRegExp(search);
+    const terms = [
+      ...new Set(search.replace(/"/g, '').split(/\s+/).filter(Boolean)),
+    ];
+    if (terms.length === 0) return { _id: { $exists: false } };
     return {
-      $or: [
-        { title: { $regex: regex, $options: 'i' } },
-        { description: { $regex: regex, $options: 'i' } },
-      ],
+      $or: terms.flatMap((term) => {
+        const regex = escapeRegExp(term);
+        return [
+          { title: { $regex: regex, $options: 'i' } },
+          { description: { $regex: regex, $options: 'i' } },
+        ];
+      }),
     };
   }
 }

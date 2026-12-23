@@ -87,9 +87,29 @@ export const listingIdParamSchema = z.object({
   id: objectIdSchema,
 });
 
-const conditionQuerySchema = z.preprocess(
-  (value) => (value === undefined ? undefined : Array.isArray(value) ? value : [value]),
-  z.array(z.enum(CONDITION_VALUES)).optional(),
+// `condition` is repeatable (?condition=used&condition=like-new); a single
+// comma-joined value (?condition=used,like-new) is accepted too. Empty
+// values (an unset URL filter) mean "no condition filter".
+const conditionQuerySchema = z.preprocess((value) => {
+  if (value === undefined) return undefined;
+  const values = (Array.isArray(value) ? value : [value])
+    .flatMap((entry) =>
+      typeof entry === 'string' ? entry.split(',') : [entry],
+    )
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : entry))
+    .filter((entry) => entry !== '');
+  return values.length > 0 ? values : undefined;
+}, z.array(z.enum(CONDITION_VALUES)).optional());
+
+// An empty price bound (an unset URL filter) is no bound at all — coercing
+// it to 0 would silently cap results at price <= 0 for maxPrice.
+const priceBoundQuerySchema = z.preprocess(
+  (value) =>
+    value === undefined ||
+    (typeof value === 'string' && value.trim() === '')
+      ? undefined
+      : value,
+  z.coerce.number().int().min(0).max(10_000_000).optional(),
 );
 
 export const browseListingsQuerySchema = z
@@ -98,8 +118,8 @@ export const browseListingsQuerySchema = z
     category: objectIdSchema.optional(),
     sellerId: objectIdSchema.optional(),
     exclude: objectIdSchema.optional(),
-    minPrice: z.coerce.number().int().min(0).max(10_000_000).optional(),
-    maxPrice: z.coerce.number().int().min(0).max(10_000_000).optional(),
+    minPrice: priceBoundQuerySchema,
+    maxPrice: priceBoundQuerySchema,
     condition: conditionQuerySchema,
     location: optionalTrimmedString(100),
     isFeatured: booleanQuerySchema,
