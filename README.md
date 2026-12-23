@@ -150,7 +150,7 @@ database connection and builds indexes on the first request. Differences:
 - Real-time messaging is not set up there. Vercel can serve WebSockets, but that
   needs the client to use the `websocket` transport only and a shared store (such
   as Redis) to reach users connected to another instance. REST messaging works.
-- The platform caps request bodies at about 4.5 MB, so large uploads fail there although the API itself accepts 5 MB per image and 8 images.
+- The platform caps request bodies at about 4.5 MB, so large uploads fail there although the API itself accepts 5 MB per image and 8 images. Seller documents are capped at 4 MB so they fit under it.
 - Rate-limit counters are kept per function instance.
 
 After deploying, set the client's API base URL to `https://<host>/api/v1`, add

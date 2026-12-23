@@ -76,21 +76,32 @@ export async function uploadBuffer(
 
 const DOCUMENT_LINK_TTL_SECONDS = 10 * 60;
 
+/** The parts of a delivery URL for an image or PDF; null for anything else. */
+export function parseAssetUrl(storedUrl: string) {
+  if (!URL.canParse(storedUrl)) return null;
+  const match =
+    /^\/([^/]+)\/image\/(upload|private)\/(?:s--[^/]+--\/)?(?:v\d+\/)?(.+)\.([A-Za-z0-9]+)$/.exec(
+      new URL(storedUrl).pathname,
+    );
+  const [, cloudName, deliveryType, publicId, format] = match ?? [];
+  if (!cloudName || !deliveryType || !publicId || !format) return null;
+  return { cloudName, deliveryType, publicId, format };
+}
+
 // Turns the stored URL of a private asset into a short-lived download link.
 // Anything that is not a private asset on this cloud is returned unchanged.
 export function signDocumentUrl(storedUrl: string): string {
-  if (!isCloudinaryConfigured || !URL.canParse(storedUrl)) return storedUrl;
-  const match =
-    /^\/([^/]+)\/image\/private\/(?:s--[^/]+--\/)?(?:v\d+\/)?(.+)\.([A-Za-z0-9]+)$/.exec(
-      new URL(storedUrl).pathname,
-    );
-  const [, cloudName, publicId, format] = match ?? [];
-  if (cloudName !== env.CLOUDINARY_CLOUD_NAME || !publicId || !format) {
+  if (!isCloudinaryConfigured) return storedUrl;
+  const asset = parseAssetUrl(storedUrl);
+  if (
+    asset?.deliveryType !== 'private' ||
+    asset.cloudName !== env.CLOUDINARY_CLOUD_NAME
+  ) {
     return storedUrl;
   }
   return cloudinary.utils.private_download_url(
-    decodeURIComponent(publicId),
-    format,
+    decodeURIComponent(asset.publicId),
+    asset.format,
     {
       resource_type: 'image',
       type: 'private',

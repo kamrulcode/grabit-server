@@ -25,6 +25,8 @@ export const createSellerApplicationBodySchema = z.object({
     .refine(isCloudinaryDocumentUrl, {
       message: 'Document must be a Cloudinary URL in the private folder',
     }),
+  // The applicant's own name for the file; the URL does not carry it.
+  documentFileName: z.string().trim().min(1).max(255).optional(),
 });
 
 export const rejectSellerApplicationBodySchema = z.object({
