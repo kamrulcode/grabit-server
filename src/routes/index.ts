@@ -3,6 +3,7 @@
 
 import { Router, type RequestHandler } from 'express';
 import { pingDb } from '../config/db.js';
+import { analyticsRouter } from '../modules/analytics/analytics.routes.js';
 import { categoryRouter } from '../modules/categories/category.routes.js';
 import { listingRouter } from '../modules/listings/listing.routes.js';
 import { orderRouter } from '../modules/orders/order.routes.js';
@@ -37,6 +38,7 @@ export const healthHandler: RequestHandler = catchAsync(async (_req, res) => {
 const router = Router();
 
 router.get('/health', healthHandler);
+router.use('/analytics', analyticsRouter);
 router.use('/categories', categoryRouter);
 router.use('/listings', listingRouter);
 router.use('/orders', orderRouter);
