@@ -7,6 +7,10 @@ import { aiAssistantRouter } from '../modules/ai-assistant/ai-assistant.routes.j
 import { analyticsRouter } from '../modules/analytics/analytics.routes.js';
 import { categoryRouter } from '../modules/categories/category.routes.js';
 import { listingRouter } from '../modules/listings/listing.routes.js';
+import {
+  conversationsRouter,
+  messagesRouter,
+} from '../modules/messaging/message.routes.js';
 import { orderRouter } from '../modules/orders/order.routes.js';
 import { paymentRouter } from '../modules/payments/payment.routes.js';
 import { reviewRouter } from '../modules/reviews/review.routes.js';
@@ -46,6 +50,8 @@ router.use('/listings', listingRouter);
 router.use('/orders', orderRouter);
 router.use('/payments', paymentRouter);
 router.use('/reviews', reviewRouter);
+router.use('/conversations', conversationsRouter);
+router.use('/messages', messagesRouter);
 router.use('/wishlist', wishlistRouter);
 router.use('/seller-applications', sellerApplicationRouter);
 router.use('/users', userRouter);

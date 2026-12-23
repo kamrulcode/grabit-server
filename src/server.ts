@@ -1,7 +1,7 @@
 // Server startup entrypoint (listen and graceful shutdown), kept separate
 // from app.ts (docs/02 §3.2, docs/03 §3).
 
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import app from './app.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { env } from './config/env.js';
@@ -11,6 +11,8 @@ import { ensureOrderIndexes } from './modules/orders/order.service.js';
 import { ensurePaymentIndexes } from './modules/payments/payment.service.js';
 import { ensureReviewIndexes } from './modules/reviews/review.service.js';
 import { ensureSellerApplicationIndexes } from './modules/seller-applications/seller-application.service.js';
+import { ensureMessagingIndexes } from './modules/messaging/message.service.js';
+import { initSocketServer } from './modules/messaging/socket.js';
 import { ensureUserIndexes } from './modules/users/user.service.js';
 
 let server: Server | undefined;
@@ -20,6 +22,7 @@ async function bootstrap(): Promise<void> {
   await Promise.all([
     ensureCategoryIndexes(),
     ensureListingIndexes(),
+    ensureMessagingIndexes(),
     ensureOrderIndexes(),
     ensurePaymentIndexes(),
     ensureReviewIndexes(),
@@ -27,7 +30,11 @@ async function bootstrap(): Promise<void> {
     ensureUserIndexes(),
   ]);
 
-  server = app.listen(env.PORT, () => {
+  // HTTP server shared by Express and Socket.IO (messaging).
+  const httpServer = createServer(app);
+  initSocketServer(httpServer);
+
+  server = httpServer.listen(env.PORT, () => {
     console.log(`Server listening on port ${env.PORT} (${env.NODE_ENV})`);
   });
 }

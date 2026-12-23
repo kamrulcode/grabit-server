@@ -86,10 +86,17 @@ async function verifyBearerToken(req: Request): Promise<AuthenticatedUser> {
   if (!header?.startsWith('Bearer ')) {
     throw new AppError('Unauthorized', 401);
   }
+  return verifyAccessToken(header.slice(7));
+}
 
+// Shared by the REST bearer check and Socket.IO handshake auth, which
+// carries the same Better Auth JWT (in handshake auth or the header).
+export async function verifyAccessToken(
+  token: string,
+): Promise<AuthenticatedUser> {
   let payload: JWTPayload;
   try {
-    ({ payload } = await jwtVerify(header.slice(7), getJwks(), {
+    ({ payload } = await jwtVerify(token, getJwks(), {
       issuer: env.BETTER_AUTH_URL?.replace(/\/$/, ''),
       audience: JWT_AUDIENCE,
     }));

@@ -3,7 +3,7 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: AI assistant phase.** On top of the foundation (validated env,
+> **Status: messaging phase.** On top of the foundation (validated env,
 > MongoDB connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware,
 > error envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded
 > roles), authorization/ownership middleware, category CRUD, the listing APIs
@@ -31,7 +31,10 @@ The full specification lives in [`../docs/`](../docs/README.md); this folder is 
 > Gemini safe public fields only (key stays server-side), and returns the
 > real listing documents as cards — so the model can never invent a
 > product, price or availability. Rate-limited per user/IP with graceful
-> degradation when the provider fails.
+> degradation when the provider fails. Buyer↔seller messaging runs over
+> Socket.IO (same JWT handshake auth as REST) with MongoDB-persisted
+> conversations/messages, participant-only rooms and reads, and
+> per-message unread tracking.
 > Pending listings are never publicly visible; deletes are
 > soft deletes that preserve orders. Remaining feature modules are placeholders.
 
@@ -81,7 +84,7 @@ Layering rule (docs/03 §4): `route → controller → service → model/driver`
 
 `auth` · `users` · `categories` · `listings` · `seller-applications` · `orders` ·
 `payments` · `reviews` · `wishlist` · `admin` · `analytics` · `ai-assistant` ·
-`notifications` · `uploads`
+`messaging` · `notifications` · `uploads`
 
 The API surface they will implement is specified in `docs/08-api-documentation.md`.
 Two notes from the docs: token issuance belongs to Better Auth in the client app
