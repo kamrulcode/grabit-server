@@ -147,7 +147,9 @@ works, including Socket.IO.
 **Vercel** also runs the REST API: it uses `src/app.ts`, which opens the
 database connection and builds indexes on the first request. Differences:
 
-- Socket.IO is not available, so messages do not arrive in real time.
+- Real-time messaging is not set up there. Vercel can serve WebSockets, but that
+  needs the client to use the `websocket` transport only and a shared store (such
+  as Redis) to reach users connected to another instance. REST messaging works.
 - The platform caps request bodies at about 4.5 MB, so large uploads fail there although the API itself accepts 5 MB per image and 8 images.
 - Rate-limit counters are kept per function instance.
 
