@@ -9,6 +9,7 @@ import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { runInTransaction } from '../../utils/transaction.js';
 import { escapeRegExp } from '../../utils/validation.js';
+import { sendSellerApplicationApprovedEmail } from '../notifications/email.service.js';
 import type {
   ListUsersQuery,
   PromoteToSellerInput,
@@ -318,7 +319,7 @@ export async function promoteUserToSeller(
 ): Promise<{ _id: ObjectId; role: string; sellerStatus: string }> {
   const adminOid = new ObjectId(adminId);
 
-  return runInTransaction(async (session) => {
+  const result = await runInTransaction(async (session) => {
     const found = await findUser(targetId, session);
     if (!found) throw new AppError('User not found', 404);
     if (found.user.role === 'seller' || found.user.role === 'admin') {
@@ -386,4 +387,6 @@ export async function promoteUserToSeller(
       sellerStatus: 'approved' as const,
     };
   });
+  await sendSellerApplicationApprovedEmail(result._id);
+  return result;
 }

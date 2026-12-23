@@ -32,6 +32,8 @@ import {
   rejectListingBodySchema,
   updateListingBodySchema,
 } from './listing.validation.js';
+import { createPromotionHandler } from '../promotions/promotion.controller.js';
+import { createPromotionBodySchema } from '../promotions/promotion.validation.js';
 
 const router = Router();
 
@@ -115,6 +117,21 @@ router.patch(
   authorize('admin'),
   validateRequest({ params: listingIdParamSchema, body: rejectListingBodySchema }),
   rejectListingHandler,
+);
+
+// Paid seller promotion (alias of POST /promotions with the listing id
+// in the path). Placement and payment verification live in the
+// promotions/payments modules.
+router.post(
+  '/:id/promote',
+  authenticate,
+  authorize('seller'),
+  requireApprovedSeller,
+  validateRequest({
+    params: listingIdParamSchema,
+    body: createPromotionBodySchema,
+  }),
+  createPromotionHandler,
 );
 
 router.patch(

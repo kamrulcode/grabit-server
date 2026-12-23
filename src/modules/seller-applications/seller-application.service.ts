@@ -7,6 +7,10 @@ import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { runInTransaction } from '../../utils/transaction.js';
 import { escapeRegExp } from '../../utils/validation.js';
+import {
+  sendSellerApplicationApprovedEmail,
+  sendSellerApplicationRejectedEmail,
+} from '../notifications/email.service.js';
 import type {
   CreateSellerApplicationInput,
   ListSellerApplicationsQuery,
@@ -296,7 +300,7 @@ export async function approveSellerApplication(
   const oid = new ObjectId(id);
   const adminOid = new ObjectId(adminId);
 
-  return runInTransaction(async (session) => {
+  const result = await runInTransaction(async (session) => {
     const sessionOption = session ? { session } : {};
     const application = await applications().findOne(
       { _id: oid },
@@ -363,6 +367,8 @@ export async function approveSellerApplication(
       },
     };
   });
+  await sendSellerApplicationApprovedEmail(result.user._id);
+  return result;
 }
 
 export async function rejectSellerApplication(
@@ -373,7 +379,7 @@ export async function rejectSellerApplication(
   const oid = new ObjectId(id);
   const adminOid = new ObjectId(adminId);
 
-  return runInTransaction(async (session) => {
+  const updated = await runInTransaction(async (session) => {
     const sessionOption = session ? { session } : {};
     const application = await applications().findOne(
       { _id: oid },
@@ -433,4 +439,6 @@ export async function rejectSellerApplication(
     }
     return updated;
   });
+  await sendSellerApplicationRejectedEmail(updated.userId, input.reason);
+  return updated;
 }

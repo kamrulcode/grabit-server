@@ -49,9 +49,24 @@ router.get(
   listPaymentsHandler,
 );
 
-// Structured receipt for a paid order (buyer or admin, in the service).
+// Structured receipt for a paid order (buyer or admin, in the service);
+// ?format=pdf (or the /pdf suffix) returns the PDF invoice instead.
 router.get(
   '/receipt/:orderId',
+  authenticate,
+  validateRequest({ params: receiptOrderIdParamSchema }),
+  getReceiptHandler,
+);
+
+router.get(
+  '/receipt/:orderId/pdf',
+  authenticate,
+  validateRequest({ params: receiptOrderIdParamSchema }),
+  getReceiptHandler,
+);
+
+router.get(
+  '/invoice/:orderId/pdf',
   authenticate,
   validateRequest({ params: receiptOrderIdParamSchema }),
   getReceiptHandler,

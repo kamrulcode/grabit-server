@@ -12,6 +12,7 @@ import type { Request, Response } from 'express';
 import { env } from '../../config/env.js';
 import { catchAsync } from '../../utils/catch-async.js';
 import { sendResponse } from '../../utils/api-response.js';
+import { buildInvoicePdf } from './invoice-pdf.js';
 import {
   getReceipt,
   handleCancelCallback,
@@ -53,6 +54,28 @@ export const getReceiptHandler = catchAsync(async (req, res) => {
     id: req.user?.id as string,
     role: req.user?.role ?? 'user',
   });
+  const wantsPdf =
+    req.path.endsWith('/pdf') ||
+    (req.query as Record<string, unknown>)?.format === 'pdf';
+  if (wantsPdf) {
+    const pdf = buildInvoicePdf({
+      orderId: data.orderId,
+      transactionId: data.transactionId,
+      amountPoisha: data.amount,
+      method: data.method,
+      paidAt: data.paidAt,
+      listingTitle: data.listingTitle,
+      buyerName: data.buyerName,
+      sellerName: data.sellerName,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="invoice-${data.orderId}.pdf"`,
+    );
+    res.status(200).send(pdf);
+    return;
+  }
   sendResponse(res, 200, 'Receipt retrieved', data);
 });
 
@@ -99,6 +122,7 @@ function respondToCallback(
 
   const data = {
     orderId: result.orderId,
+    ...(result.promotionId ? { promotionId: result.promotionId } : {}),
     transactionId: result.transactionId,
     paymentStatus: result.paymentStatus,
     orderStatus: result.orderStatus,

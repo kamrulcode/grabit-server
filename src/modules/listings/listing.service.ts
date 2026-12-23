@@ -11,6 +11,10 @@ import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { runInTransaction } from '../../utils/transaction.js';
 import { notifyWishlistPriceDrop } from '../wishlist/wishlist.service.js';
+import {
+  sendListingApprovedEmail,
+  sendListingRejectedEmail,
+} from '../notifications/email.service.js';
 import { escapeRegExp } from '../../utils/validation.js';
 import type { Role } from '../../middlewares/auth.middleware.js';
 import type {
@@ -39,6 +43,10 @@ export interface ListingDocument {
   sellerId: ObjectId;
   status: ListingStatus;
   isFeatured: boolean;
+  // Set only by paid promotions; absent/null = featured indefinitely
+  // (admin-featured) or never featured. Expired promotions read as
+  // not featured everywhere (browse filter + response mapping).
+  featuredUntil?: Date | null;
   views: number;
   rejectionReason?: string;
   isDeleted: boolean;
@@ -224,7 +232,12 @@ async function buildResponses(
       condition: listing.condition,
       location: listing.location,
       status: listing.status,
-      isFeatured: listing.isFeatured,
+      // An expired promotion is no longer featured, whatever the stored
+      // flag says.
+      isFeatured:
+        listing.isFeatured &&
+        (!listing.featuredUntil ||
+          listing.featuredUntil.getTime() > Date.now()),
       views: listing.views,
       category: categoryDoc
         ? { _id: categoryDoc._id, name: categoryDoc.name, slug: categoryDoc.slug }
@@ -415,8 +428,24 @@ export async function browseListings(
       location: { $regex: escapeRegExp(query.location), $options: 'i' },
     });
   }
-  if (query.isFeatured !== undefined) {
-    conditions.push({ isFeatured: query.isFeatured });
+  if (query.isFeatured === true) {
+    // Active featured only: admin-featured (no expiry) or a promotion
+    // whose featuredUntil is still in the future.
+    conditions.push({ isFeatured: true });
+    conditions.push({
+      $or: [
+        { featuredUntil: { $exists: false } },
+        { featuredUntil: null },
+        { featuredUntil: { $gt: new Date() } },
+      ],
+    });
+  } else if (query.isFeatured === false) {
+    conditions.push({
+      $or: [
+        { isFeatured: false },
+        { featuredUntil: { $lte: new Date() } },
+      ],
+    });
   }
 
   const { docs, meta } = await findPage(
@@ -671,6 +700,8 @@ export async function updateListing(
     } else {
       setFields.status = 'pending';
       setFields.isFeatured = false;
+      // Re-moderation also ends any paid promotion window.
+      setFields.featuredUntil = null;
       submittedForApproval = true;
     }
   }
@@ -847,6 +878,7 @@ export async function approveListing(id: string): Promise<ListingResponse> {
     `Your listing "${listing.title}" has been approved and is now live on the marketplace.`,
     listing._id,
   );
+  await sendListingApprovedEmail(listing.sellerId, listing.title, listing._id);
 
   const [response] = await buildResponses([updated], {
     includeRejectionReason: true,
@@ -887,6 +919,7 @@ export async function rejectListing(
     `Your listing "${listing.title}" was rejected. Reason: ${input.reason}`,
     listing._id,
   );
+  await sendListingRejectedEmail(listing.sellerId, listing.title, input.reason);
 
   const [response] = await buildResponses([updated], {
     includeRejectionReason: true,
@@ -912,6 +945,11 @@ export async function featureListing(
       status: 'approved',
       isDeleted: false,
       isFeatured: true,
+      $or: [
+        { featuredUntil: { $exists: false } },
+        { featuredUntil: null },
+        { featuredUntil: { $gt: new Date() } },
+      ],
     });
     if (featuredCount >= FEATURED_LIMIT) {
       throw new AppError(

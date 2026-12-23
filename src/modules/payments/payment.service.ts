@@ -23,6 +23,12 @@ import { getDb } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { formatBdt, type ListingDocument } from '../listings/listing.service.js';
 import type { OrderDocument } from '../orders/order.service.js';
+import type { PromotionDocument } from '../promotions/promotion.service.js';
+import {
+  sendOrderPlacedEmail,
+  sendPaymentSuccessEmail,
+  sendPromotionActivatedEmail,
+} from '../notifications/email.service.js';
 import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { runInTransaction } from '../../utils/transaction.js';
@@ -31,12 +37,15 @@ import type { ListPaymentsQuery } from './payment.validation.js';
 
 export interface PaymentDocument {
   _id: ObjectId;
+  // For type:'promotion' rows this holds the promotion id (no order
+  // exists); `promotionId` denormalises the same reference explicitly.
   orderId: ObjectId;
+  promotionId?: ObjectId;
   transactionId: string; // GRB-YYYYMMDD-XXXXXXXX, unique — the idempotency key
   amount: number; // integer poisha, copied from orders.amount
   method: string; // 'sslcommerz'
   status: 'pending' | 'paid' | 'failed' | 'refunded';
-  type: 'payment' | 'refund';
+  type: 'payment' | 'refund' | 'promotion';
   gatewayResponse?: Record<string, unknown>;
   bankTranId?: string;
   buyerId?: ObjectId; // denormalised for the admin ledger (docs/07 §3.5)
@@ -64,6 +73,7 @@ export type SettleOutcome =
 export interface SettleResult {
   outcome: SettleOutcome;
   orderId: string;
+  promotionId?: string;
   transactionId: string;
   paymentStatus: string;
   orderStatus: string;
@@ -123,12 +133,12 @@ function gatewayConfig(): GatewayConfig {
 
 // A fresh client per call so the library's prototype (and tests stubbing
 // it) is honoured; the class itself is stateless beyond credentials.
-function createGateway() {
+export function createGateway() {
   const { storeId, storePassword, isLive } = gatewayConfig();
   return new SSLCommerzPayment(storeId ?? '', storePassword ?? '', isLive);
 }
 
-function requireGatewayConfig(): GatewayConfig {
+export function requireGatewayConfig(): GatewayConfig {
   const config = gatewayConfig();
   if (!config.storeId || !config.storePassword) {
     throw new AppError('Payment gateway is not configured', 503);
@@ -136,7 +146,7 @@ function requireGatewayConfig(): GatewayConfig {
   return config;
 }
 
-function callbackUrl(envUrl: string | undefined, path: string): string {
+export function callbackUrl(envUrl: string | undefined, path: string): string {
   if (envUrl) return envUrl;
   // Dev/test fallback; production sets PAYMENT_*_URL to the public API URLs.
   return `http://localhost:${env.PORT}/api/v1/payments/${path}`;
@@ -197,6 +207,7 @@ async function notifyUser(
   title: string,
   message: string,
   orderId: ObjectId,
+  link?: string,
 ): Promise<void> {
   try {
     await getDb().collection('notifications').insertOne({
@@ -204,7 +215,7 @@ async function notifyUser(
       type,
       title,
       message,
-      link: `/dashboard/orders/${orderId.toHexString()}`,
+      link: link ?? `/dashboard/orders/${orderId.toHexString()}`,
       relatedId: orderId,
       isRead: false,
       createdAt: new Date(),
@@ -217,7 +228,10 @@ async function notifyUser(
 async function loadPaymentByTransactionId(
   transactionId: string,
 ): Promise<PaymentDocument | null> {
-  return payments().findOne({ transactionId, type: 'payment' });
+  return payments().findOne({
+    transactionId,
+    type: { $in: ['payment', 'promotion'] },
+  });
 }
 
 async function loadOrder(orderId: ObjectId): Promise<OrderDocument | null> {
@@ -442,6 +456,32 @@ function baseResult(
   };
 }
 
+// Step 2 shared by order and promotion settlement: call the gateway's
+// own validation API. Its response is the only input allowed to advance
+// a payment to paid.
+async function fetchGatewayValidation(
+  payment: PaymentDocument,
+  callback: GatewayCallback,
+): Promise<Record<string, unknown>> {
+  if (!callback.valId) {
+    throw new AppError('Missing payment validation id', 400);
+  }
+  try {
+    const response = await createGateway().validate({ val_id: callback.valId });
+    if (!response || typeof response !== 'object' || response instanceof Error) {
+      throw new Error('Empty validation response');
+    }
+    return response as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    console.error(
+      `Payment validation unavailable for transaction ${payment.transactionId}:`,
+      error,
+    );
+    throw new AppError('Payment verification unavailable', 502);
+  }
+}
+
 export async function verifyAndSettlePayment(
   callback: GatewayCallback,
 ): Promise<SettleResult> {
@@ -450,6 +490,11 @@ export async function verifyAndSettlePayment(
   }
   const payment = await loadPaymentByTransactionId(callback.tranId);
   if (!payment) throw new AppError('Payment transaction not found', 404);
+  // Promotion payments settle against a promotion, not an order — same
+  // signature/validation/amount gate, different effect (feature listing).
+  if (payment.type === 'promotion') {
+    return settlePromotionPayment(payment, callback);
+  }
   const order = await loadOrder(payment.orderId);
   if (!order) {
     console.error(
@@ -481,25 +526,8 @@ export async function verifyAndSettlePayment(
     return baseResult('already_paid', payment, order);
   }
 
-  if (!callback.valId) {
-    throw new AppError('Missing payment validation id', 400);
-  }
-
   // 2 — The gateway's own validation API is the only authoritative answer.
-  let validation: Record<string, unknown>;
-  try {
-    const response = await createGateway().validate({ val_id: callback.valId });
-    if (!response || typeof response !== 'object' || response instanceof Error) {
-      throw new Error('Empty validation response');
-    }
-    validation = response as Record<string, unknown>;
-  } catch (error) {
-    console.error(
-      `Payment validation unavailable for transaction ${payment.transactionId}:`,
-      error,
-    );
-    throw new AppError('Payment verification unavailable', 502);
-  }
+  const validation = await fetchGatewayValidation(payment, callback);
 
   const validationStatus = String(validation.status ?? '').toUpperCase();
   const isValid = validationStatus === 'VALID' || validationStatus === 'VALIDATED';
@@ -667,12 +695,252 @@ export async function verifyAndSettlePayment(
     `You received an order for "${order.listingSnapshot.title}". Please ship it soon.`,
     order._id,
   );
+  await sendPaymentSuccessEmail(order.buyerId, {
+    orderId: order._id,
+    listingTitle: order.listingSnapshot.title,
+    amountPoisha: order.amount,
+    transactionId: payment.transactionId,
+  });
+  await sendOrderPlacedEmail(order.sellerId, {
+    orderId: order._id,
+    listingTitle: order.listingSnapshot.title,
+    amountPoisha: order.amount,
+  });
 
   return {
     ...baseResult('paid', payment, order),
     paymentStatus: 'paid',
     orderStatus: 'confirmed',
   };
+}
+
+// ---------------------------------------------------------------------------
+// Promotion settlement — same verification gate, effect is featuring.
+// ---------------------------------------------------------------------------
+
+function promotionResult(
+  outcome: SettleOutcome,
+  payment: PaymentDocument,
+  promotion: PromotionDocument,
+  overrides: Partial<SettleResult> = {},
+): SettleResult {
+  return {
+    outcome,
+    orderId: promotion._id.toHexString(),
+    promotionId: promotion._id.toHexString(),
+    transactionId: payment.transactionId,
+    paymentStatus: promotion.status === 'paid' ? 'paid' : payment.status,
+    orderStatus: promotion.status,
+    alreadyProcessed: outcome === 'already_paid',
+    ...overrides,
+  };
+}
+
+async function settlePromotionPayment(
+  payment: PaymentDocument,
+  callback: GatewayCallback,
+): Promise<SettleResult> {
+  const promotionId = payment.promotionId ?? payment.orderId;
+  const promotion = await getDb()
+    .collection<PromotionDocument>('promotions')
+    .findOne({ _id: promotionId });
+  if (!promotion) {
+    console.error(
+      `Promotion payment ${payment.transactionId} references missing promotion ${promotionId.toHexString()}`,
+    );
+    throw new AppError('Promotion for this payment was not found', 409);
+  }
+
+  if (!hasValidSignature(callback)) {
+    console.error(
+      `Invalid payment signature for promotion transaction ${payment.transactionId}; rejected without writes.`,
+    );
+    throw new AppError('Invalid payment signature', 400);
+  }
+
+  if (payment.status === 'paid') {
+    return promotionResult('already_paid', payment, promotion, {
+      paymentStatus: 'paid',
+      orderStatus: 'paid',
+    });
+  }
+  if (payment.status === 'refunded') {
+    return promotionResult('already_paid', payment, promotion);
+  }
+
+  const validation = await fetchGatewayValidation(payment, callback);
+  const validationStatus = String(validation.status ?? '').toUpperCase();
+  const isValid = validationStatus === 'VALID' || validationStatus === 'VALIDATED';
+  const tranMismatch =
+    validation.tran_id !== undefined &&
+    String(validation.tran_id) !== payment.transactionId;
+
+  const markPromotionFailed = async () => {
+    const now = new Date();
+    await payments().findOneAndUpdate(
+      { _id: payment._id, status: 'pending' },
+      { $set: { status: 'failed', gatewayResponse: validation, updatedAt: now } as Document },
+    );
+    await getDb()
+      .collection<PromotionDocument>('promotions')
+      .findOneAndUpdate(
+        { _id: promotion._id, status: 'pending' },
+        { $set: { status: 'failed', updatedAt: now } },
+      );
+  };
+
+  if (!isValid || tranMismatch) {
+    await markPromotionFailed();
+    return promotionResult('failed', payment, promotion, {
+      paymentStatus: 'failed',
+      orderStatus: 'failed',
+    });
+  }
+
+  if (validation.amount !== undefined) {
+    const verifiedPoisha = Math.round(Number(validation.amount) * 100);
+    const currencyOk =
+      validation.currency === undefined ||
+      String(validation.currency).toUpperCase() === 'BDT';
+    if (!Number.isFinite(verifiedPoisha) || verifiedPoisha !== payment.amount || !currencyOk) {
+      console.error(
+        `Promotion amount mismatch for transaction ${payment.transactionId}: gateway=${String(validation.amount)} expected=${payment.amount}; rejected.`,
+      );
+      await markPromotionFailed();
+      return promotionResult('amount_mismatch', payment, promotion, {
+        paymentStatus: 'failed',
+        orderStatus: 'failed',
+      });
+    }
+  }
+
+  const listing = await getDb()
+    .collection<ListingDocument>('listings')
+    .findOne({ _id: promotion.listingId });
+  const now = new Date();
+  const activeFeatured = await getDb()
+    .collection('listings')
+    .countDocuments({
+      status: 'approved',
+      isDeleted: false,
+      isFeatured: true,
+      _id: { $ne: promotion.listingId },
+      $or: [
+        { featuredUntil: { $exists: false } },
+        { featuredUntil: null },
+        { featuredUntil: { $gt: now } },
+      ],
+    });
+  const payable =
+    promotion.status === 'pending' &&
+    listing !== null &&
+    !listing.isDeleted &&
+    listing.status === 'approved' &&
+    listing.sellerId.toHexString() === promotion.sellerId.toHexString() &&
+    activeFeatured < 12;
+
+  if (!payable) {
+    console.error(
+      `Verified promotion payment ${payment.transactionId} arrived for a non-payable promotion ${promotion._id.toHexString()} (promotion=${promotion.status}, listing=${listing?.status ?? 'missing'}, activeFeatured=${activeFeatured}); held for reconciliation.`,
+    );
+    await payments().findOneAndUpdate(
+      { _id: payment._id, status: 'pending' },
+      { $set: { gatewayResponse: validation, updatedAt: now } as Document },
+    );
+    return promotionResult('order_conflict', payment, promotion);
+  }
+
+  const bankTranId =
+    typeof validation.bank_tran_id === 'string' ? validation.bank_tran_id : undefined;
+  const base = listing.featuredUntil && listing.featuredUntil.getTime() > now.getTime()
+    ? listing.featuredUntil
+    : now;
+  const expiresAt = new Date(base.getTime() + promotion.days * 24 * 60 * 60 * 1000);
+
+  let alreadyProcessed = false;
+  try {
+    await runInTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const flipped = await payments().findOneAndUpdate(
+        { _id: payment._id, status: { $in: ['pending', 'failed'] } },
+        {
+          $set: {
+            status: 'paid',
+            gatewayResponse: validation,
+            ...(bankTranId ? { bankTranId } : {}),
+            updatedAt: now,
+          } as Document,
+        },
+        { returnDocument: 'after', ...opts },
+      );
+      if (!flipped) {
+        alreadyProcessed = true;
+        return;
+      }
+      const updatedPromotion = await getDb()
+        .collection<PromotionDocument>('promotions')
+        .findOneAndUpdate(
+          { _id: promotion._id, status: 'pending' },
+          {
+            $set: {
+              status: 'paid',
+              paidAt: now,
+              expiresAt,
+              gatewayResponse: validation,
+              updatedAt: now,
+            } as Document,
+          },
+          { returnDocument: 'after', ...opts },
+        );
+      if (!updatedPromotion) {
+        throw new AppError('Promotion is no longer payable', 409);
+      }
+      const featured = await getDb()
+        .collection<ListingDocument>('listings')
+        .findOneAndUpdate(
+          { _id: promotion.listingId, status: 'approved', isDeleted: false },
+          { $set: { isFeatured: true, featuredUntil: expiresAt, updatedAt: now } },
+          { ...opts },
+        );
+      if (!featured) {
+        throw new AppError('Listing is no longer available', 409);
+      }
+    });
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 409) {
+      console.error(
+        `Promotion settlement conflict for transaction ${payment.transactionId}: ${error.message}`,
+      );
+      return promotionResult('order_conflict', payment, promotion);
+    }
+    throw error;
+  }
+
+  if (alreadyProcessed) {
+    return promotionResult('already_paid', payment, promotion, {
+      paymentStatus: 'paid',
+      orderStatus: 'paid',
+    });
+  }
+
+  await notifyUser(
+    promotion.sellerId,
+    'promotion_activated',
+    'Listing promoted',
+    `Your listing "${listing.title}" is now promoted until ${expiresAt.toISOString().slice(0, 10)}.`,
+    promotion._id,
+    `/listings/${promotion.listingId.toHexString()}`,
+  );
+  await sendPromotionActivatedEmail(promotion.sellerId, {
+    listingTitle: listing.title,
+    listingId: promotion.listingId,
+    expiresAt,
+  });
+
+  return promotionResult('paid', payment, promotion, {
+    paymentStatus: 'paid',
+    orderStatus: 'paid',
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -685,6 +953,33 @@ export async function handleFailCallback(
   if (!callback.tranId) throw new AppError('Missing transaction id', 400);
   const payment = await loadPaymentByTransactionId(callback.tranId);
   if (!payment) throw new AppError('Payment transaction not found', 404);
+  if (payment.type === 'promotion') {
+    const promotion = await getDb()
+      .collection<PromotionDocument>('promotions')
+      .findOne({ _id: payment.promotionId ?? payment.orderId });
+    if (!promotion) throw new AppError('Promotion for this payment was not found', 409);
+    if (payment.status === 'paid' || payment.status === 'refunded') {
+      return promotionResult('already_paid', payment, promotion, {
+        paymentStatus: 'paid',
+        orderStatus: promotion.status,
+      });
+    }
+    const now = new Date();
+    await payments().findOneAndUpdate(
+      { _id: payment._id, status: 'pending' },
+      { $set: { status: 'failed', gatewayResponse: callback.body, updatedAt: now } as Document },
+    );
+    await getDb()
+      .collection<PromotionDocument>('promotions')
+      .findOneAndUpdate(
+        { _id: promotion._id, status: 'pending' },
+        { $set: { status: 'failed', updatedAt: now } },
+      );
+    return promotionResult('failed', payment, promotion, {
+      paymentStatus: 'failed',
+      orderStatus: 'failed',
+    });
+  }
   const order = await loadOrder(payment.orderId);
   if (!order) throw new AppError('Order for this payment was not found', 409);
 
@@ -707,6 +1002,13 @@ export async function handleCancelCallback(
   if (!callback.tranId) throw new AppError('Missing transaction id', 400);
   const payment = await loadPaymentByTransactionId(callback.tranId);
   if (!payment) throw new AppError('Payment transaction not found', 404);
+  if (payment.type === 'promotion') {
+    const promotion = await getDb()
+      .collection<PromotionDocument>('promotions')
+      .findOne({ _id: payment.promotionId ?? payment.orderId });
+    if (!promotion) throw new AppError('Promotion for this payment was not found', 409);
+    return promotionResult('cancelled', payment, promotion);
+  }
   const order = await loadOrder(payment.orderId);
   if (!order) throw new AppError('Order for this payment was not found', 409);
 

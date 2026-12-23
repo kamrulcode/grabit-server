@@ -11,6 +11,8 @@ import {
   conversationsRouter,
   messagesRouter,
 } from '../modules/messaging/message.routes.js';
+import { notificationRouter } from '../modules/notifications/notification.routes.js';
+import { promotionRouter } from '../modules/promotions/promotion.routes.js';
 import { orderRouter } from '../modules/orders/order.routes.js';
 import { paymentRouter } from '../modules/payments/payment.routes.js';
 import { reviewRouter } from '../modules/reviews/review.routes.js';
@@ -52,6 +54,8 @@ router.use('/payments', paymentRouter);
 router.use('/reviews', reviewRouter);
 router.use('/conversations', conversationsRouter);
 router.use('/messages', messagesRouter);
+router.use('/notifications', notificationRouter);
+router.use('/promotions', promotionRouter);
 router.use('/wishlist', wishlistRouter);
 router.use('/seller-applications', sellerApplicationRouter);
 router.use('/users', userRouter);

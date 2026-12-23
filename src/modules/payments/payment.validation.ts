@@ -20,7 +20,7 @@ export const PAYMENT_RECORD_STATUS_VALUES = [
   'refunded',
 ] as const;
 
-export const PAYMENT_TYPE_VALUES = ['payment', 'refund'] as const;
+export const PAYMENT_TYPE_VALUES = ['payment', 'refund', 'promotion'] as const;
 
 export const initPaymentBodySchema = z.object({
   orderId: objectIdSchema,

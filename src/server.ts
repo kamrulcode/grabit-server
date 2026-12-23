@@ -12,6 +12,8 @@ import { ensurePaymentIndexes } from './modules/payments/payment.service.js';
 import { ensureReviewIndexes } from './modules/reviews/review.service.js';
 import { ensureSellerApplicationIndexes } from './modules/seller-applications/seller-application.service.js';
 import { ensureMessagingIndexes } from './modules/messaging/message.service.js';
+import { ensureNotificationIndexes } from './modules/notifications/notification.service.js';
+import { ensurePromotionIndexes } from './modules/promotions/promotion.service.js';
 import { initSocketServer } from './modules/messaging/socket.js';
 import { ensureUserIndexes } from './modules/users/user.service.js';
 
@@ -23,6 +25,8 @@ async function bootstrap(): Promise<void> {
     ensureCategoryIndexes(),
     ensureListingIndexes(),
     ensureMessagingIndexes(),
+    ensureNotificationIndexes(),
+    ensurePromotionIndexes(),
     ensureOrderIndexes(),
     ensurePaymentIndexes(),
     ensureReviewIndexes(),

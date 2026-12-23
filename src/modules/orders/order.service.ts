@@ -25,6 +25,7 @@ import {
   initiateGatewayRefund,
   type PaymentDocument,
 } from '../payments/payment.service.js';
+import { sendPaymentRefundedEmail } from '../notifications/email.service.js';
 import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { runInTransaction } from '../../utils/transaction.js';
@@ -1076,6 +1077,12 @@ export async function refundOrder(
     `The order for "${order.listingSnapshot.title}" has been refunded. Reason: ${input.reason}`,
     order._id,
   );
+  await sendPaymentRefundedEmail(order.buyerId, {
+    orderId: order._id,
+    listingTitle: order.listingSnapshot.title,
+    amountPoisha: order.amount,
+    reason: input.reason,
+  });
 
   const [response] = await buildResponses([updated], { id: 'admin', role: 'admin' });
   return response as OrderResponse;

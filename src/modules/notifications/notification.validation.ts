@@ -1,3 +1,22 @@
-// server\src\modules\notifications\notification.validation.ts — placeholder.
-// In-app notifications backing the mandatory notification behaviours. See docs/08 section 11 and docs/07 section 2.
-// Future request-validation schemas for body, query, and params. No implementation yet.
+// Notifications validation (docs/08 §11). Every query is scoped to the
+// token user in the service; there is intentionally no recipient filter.
+
+import { z } from 'zod';
+import {
+  limitQuerySchema,
+  objectIdSchema,
+  pageQuerySchema,
+} from '../../utils/validation.js';
+
+export const notificationIdParamSchema = z.object({
+  id: objectIdSchema,
+});
+
+export const listNotificationsQuerySchema = z.object({
+  page: pageQuerySchema,
+  limit: limitQuerySchema(20),
+});
+
+export type ListNotificationsQuery = z.infer<
+  typeof listNotificationsQuerySchema
+>;
