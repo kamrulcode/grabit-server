@@ -185,10 +185,11 @@ export function parseGatewayCallback(
   };
 }
 
-// SSLCommerz signature: md5(md5(store_passwd) + "&k1="+md5(v1) + "&k2="+md5(v2)…)
-// over the keys listed in verify_key. Only enforced when the gateway
-// actually sends a signature; the validation-API call below remains the
-// authoritative check either way.
+// SSLCommerz signature, as in its official libraries: the fields named in
+// verify_key plus store_passwd=md5(password), sorted by name, joined as
+// key=value&..., then md5. Only enforced when the gateway actually sends a
+// signature; the validation-API call below remains the authoritative check
+// either way.
 function hasValidSignature(callback: GatewayCallback): boolean {
   if (!callback.verifySign) return true;
   const { storePassword } = gatewayConfig();
@@ -200,16 +201,17 @@ function hasValidSignature(callback: GatewayCallback): boolean {
   }
   const md5 = (value: string) =>
     createHash('md5').update(value).digest('hex');
-  let sign = md5(storePassword);
-  const keys = (callback.verifyKey ?? '')
-    .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean);
-  for (const key of keys) {
-    const value = callback.body[key];
-    sign += `&${key}=${md5(value === undefined || value === null ? '' : String(value))}`;
+  const fields = new Map<string, string>();
+  for (const name of (callback.verifyKey ?? '').split(',')) {
+    const key = name.trim();
+    if (key) fields.set(key, String(callback.body[key] ?? ''));
   }
-  return md5(sign).toLowerCase() === callback.verifySign.toLowerCase();
+  fields.set('store_passwd', md5(storePassword));
+  const signed = [...fields.keys()]
+    .sort()
+    .map((key) => `${key}=${fields.get(key)}`)
+    .join('&');
+  return md5(signed) === callback.verifySign.toLowerCase();
 }
 
 function verifiedAmountMatches(
