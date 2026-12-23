@@ -3,7 +3,7 @@
 Express REST API for **Grabit.com** — a community buy & sell marketplace for pre-owned goods.
 The full specification lives in [`../docs/`](../docs/README.md); this folder is the backend only.
 
-> **Status: seller-workflow phase.** On top of the foundation (validated env,
+> **Status: orders & payments phase.** On top of the foundation (validated env,
 > MongoDB connection, CORS/Helmet/JSON/mongo-sanitize/rate-limit middleware,
 > error envelope, `/health`), JWT verification (`jose` JWKS + DB-reloaded
 > roles), authorization/ownership middleware, category CRUD, the listing APIs
@@ -12,7 +12,13 @@ The full specification lives in [`../docs/`](../docs/README.md); this folder is 
 > profile + admin user management, seller-application submission with atomic
 > admin approve/reject, admin promote/suspend/ban, and Cloudinary document/
 > image uploads (multer memory → MIME sniffing → private documents folder)
-> are implemented. Pending listings are never publicly visible; deletes are
+> are implemented, together with the order-first checkout (amounts always
+> read from the database) and SSLCommerz payments: session init, signature +
+> validation-API verification, idempotent settlement in a transaction
+> (payment paid + order confirmed + listing sold), fail/cancel/IPN
+> callbacks, admin refund with an append-only ledger, and receipts. Order
+> `status` and `paymentStatus` are maintained separately throughout.
+> Pending listings are never publicly visible; deletes are
 > soft deletes that preserve orders. Remaining feature modules are placeholders.
 
 ## Stack (so far)
