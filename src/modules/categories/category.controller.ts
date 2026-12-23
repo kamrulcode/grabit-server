@@ -18,9 +18,10 @@ import type {
 } from './category.validation.js';
 
 export const listCategoryHandler = catchAsync(async (req, res) => {
-  const query = req.query as unknown as ListCategoriesQuery;
-  const data = await listCategories(query.isActive, query.limit);
-  sendResponse(res, 200, 'Categories retrieved', data);
+  const { data, meta } = await listCategories(
+    req.query as unknown as ListCategoriesQuery,
+  );
+  sendResponse(res, 200, 'Categories retrieved', data, meta);
 });
 
 export const getCategoryHandler = catchAsync(async (req, res) => {
@@ -29,9 +30,10 @@ export const getCategoryHandler = catchAsync(async (req, res) => {
 });
 
 export const listAdminCategoriesHandler = catchAsync(async (req, res) => {
-  const query = req.query as unknown as AdminCategoriesQuery;
-  const data = await listAllCategoriesForAdmin(query.limit);
-  sendResponse(res, 200, 'Categories retrieved', data);
+  const { data, meta } = await listAllCategoriesForAdmin(
+    req.query as unknown as AdminCategoriesQuery,
+  );
+  sendResponse(res, 200, 'Categories retrieved', data, meta);
 });
 
 export const createCategoryHandler = catchAsync(async (req, res) => {

@@ -5,7 +5,9 @@
 
 import type { UploadedAsset } from '../../config/cloudinary.js';
 import { deleteCloudinaryAsset, uploadBuffer } from '../../config/cloudinary.js';
+import { getDb } from '../../config/db.js';
 import { AppError } from '../../utils/app-error.js';
+import { escapeRegExp } from '../../utils/validation.js';
 
 export interface UploadInputFile {
   buffer: Buffer;
@@ -73,16 +75,20 @@ function requireImage(file: UploadInputFile): void {
   }
 }
 
-export async function uploadAvatar(file: UploadInputFile | undefined): Promise<UploadedAsset> {
+export async function uploadAvatar(
+  userId: string,
+  file: UploadInputFile | undefined,
+): Promise<UploadedAsset> {
   const input = requireFile(file);
   requireImage(input);
   return uploadBuffer(input.buffer, {
-    folder: 'grabit/avatars',
+    folder: `grabit/avatars/${userId}`,
     resourceType: 'image',
   });
 }
 
 export async function uploadListingImages(
+  userId: string,
   files: UploadInputFile[],
 ): Promise<UploadedAsset[]> {
   if (files.length === 0) {
@@ -99,7 +105,7 @@ export async function uploadListingImages(
   return Promise.all(
     files.map((file) =>
       uploadBuffer(file.buffer, {
-        folder: 'grabit/listings',
+        folder: `grabit/listings/${userId}`,
         resourceType: 'image',
       }),
     ),
@@ -126,14 +132,49 @@ export async function uploadDocument(
   });
 }
 
+// Removing an asset must not break a live listing or the order history that
+// shows it (docs/07 §3.4).
+async function assertAssetUnused(publicId: string): Promise<void> {
+  const url = { $regex: `/${escapeRegExp(publicId)}(\\.[A-Za-z0-9]+)?$` };
+  const db = getDb();
+  const using = await db
+    .collection('listings')
+    .find({ images: url }, { projection: { isDeleted: 1 } })
+    .toArray();
+  if (using.some((listing) => !listing.isDeleted)) {
+    throw new AppError(
+      'This image is still used by a listing. Remove it from the listing first.',
+      409,
+    );
+  }
+  const orders = await db.collection('orders').countDocuments({
+    $or: [
+      { 'listingSnapshot.image': url },
+      { listingId: { $in: using.map((listing) => listing._id) } },
+    ],
+  });
+  if (orders > 0) {
+    throw new AppError('This image is part of an order record and is kept', 409);
+  }
+}
+
 export async function deleteUpload(
   publicId: string,
-  isAdmin: boolean,
+  requester: { id: string; isAdmin: boolean },
 ): Promise<{ publicId: string; deleted: boolean }> {
-  // Private documents are never deletable by non-admins via this endpoint.
-  if (!isAdmin && publicId.startsWith('grabit/private/')) {
+  // Non-admins may delete only what sits in their own folder. That also keeps
+  // private documents, which are not stored per user, admin-only.
+  const ownFolders = [
+    `grabit/avatars/${requester.id}/`,
+    `grabit/listings/${requester.id}/`,
+  ];
+  if (
+    !requester.isAdmin &&
+    !ownFolders.some((folder) => publicId.startsWith(folder))
+  ) {
     throw new AppError('Forbidden', 403);
   }
+  await assertAssetUnused(publicId);
   const deleted = await deleteCloudinaryAsset(publicId);
   if (!deleted) {
     throw new AppError('Upload not found', 404);

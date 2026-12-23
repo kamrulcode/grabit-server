@@ -4,9 +4,16 @@
 
 import { ObjectId, type Collection, type Document } from 'mongodb';
 import { getDb } from '../../config/db.js';
+import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
+import { runInTransaction } from '../../utils/transaction.js';
 import { escapeRegExp } from '../../utils/validation.js';
-import type { CreateCategoryInput, UpdateCategoryInput } from './category.validation.js';
+import type {
+  AdminCategoriesQuery,
+  CreateCategoryInput,
+  ListCategoriesQuery,
+  UpdateCategoryInput,
+} from './category.validation.js';
 
 export interface CategoryDocument {
   _id: ObjectId;
@@ -120,11 +127,18 @@ async function countApprovedListings(categoryId: ObjectId): Promise<number> {
 }
 
 async function listWithCounts(
-  match: Document,
-  limit: number,
-): Promise<CategoryResponse[]> {
+  { search, page, limit }: AdminCategoriesQuery,
+  isActive?: boolean,
+): Promise<{ data: CategoryResponse[]; meta: PaginationMeta }> {
+  const match: Document = {};
+  if (isActive !== undefined) match.isActive = isActive;
+  if (search) match.name = { $regex: escapeRegExp(search), $options: 'i' };
+
   const pipeline: Document[] = [
     { $match: match },
+    { $sort: { name: 1, _id: 1 } },
+    { $skip: (page - 1) * limit },
+    { $limit: limit },
     {
       $lookup: {
         from: 'listings',
@@ -142,28 +156,26 @@ async function listWithCounts(
         listingCount: { $ifNull: [{ $arrayElemAt: ['$counts.count', 0] }, 0] },
       },
     },
-    { $unset: ['counts', 'slugAliases'] },
-    { $sort: { name: 1 } },
-    { $limit: limit },
+    { $unset: ['counts', 'slugAliases', 'listingWrites'] },
   ];
 
-  const docs = await categories().aggregate<CategoryResponse>(pipeline).toArray();
-  return docs;
+  const [data, total] = await Promise.all([
+    categories().aggregate<CategoryResponse>(pipeline).toArray(),
+    categories().countDocuments(match),
+  ]);
+  return {
+    data,
+    meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  };
 }
 
-export async function listCategories(
-  isActive: boolean | undefined,
-  limit: number,
-): Promise<CategoryResponse[]> {
-  const match: Document =
-    isActive === undefined ? {} : { isActive };
-  return listWithCounts(match, limit);
+// The public list shows active categories unless asked otherwise (docs/08 §5.1).
+export function listCategories(query: ListCategoriesQuery) {
+  return listWithCounts(query, query.isActive ?? true);
 }
 
-export async function listAllCategoriesForAdmin(
-  limit: number,
-): Promise<CategoryResponse[]> {
-  return listWithCounts({}, limit);
+export function listAllCategoriesForAdmin(query: AdminCategoriesQuery) {
+  return listWithCounts(query);
 }
 
 export async function getCategory(idOrSlug: string): Promise<CategoryResponse> {
@@ -248,27 +260,36 @@ export async function updateCategory(
 
 export async function deleteCategory(id: string): Promise<void> {
   const oid = new ObjectId(id);
-  const existing = await categories().findOne({ _id: oid }, { projection: { _id: 1 } });
-  if (!existing) {
-    throw new AppError('Category not found', 404);
-  }
 
-  // Every status counts, including soft-deleted listings (docs/08 §5.4).
-  const listingCount = await getDb()
-    .collection('listings')
-    .countDocuments({ categoryId: oid });
-  if (listingCount > 0) {
-    throw new AppError(
-      `Cannot delete a category that has ${listingCount} listing(s) attached. Deactivate it instead.`,
-      409,
-      [
-        {
-          field: 'categoryId',
-          message: `${listingCount} listings reference this category`,
-        },
-      ],
+  // Count and delete in one transaction; see claimActiveCategory in the listing
+  // service for why a listing created at the same moment cannot slip between.
+  await runInTransaction(async (session) => {
+    const options = session ? { session } : {};
+    const existing = await categories().findOne(
+      { _id: oid },
+      { ...options, projection: { _id: 1 } },
     );
-  }
+    if (!existing) {
+      throw new AppError('Category not found', 404);
+    }
 
-  await categories().deleteOne({ _id: oid });
+    // Every status counts, including soft-deleted listings (docs/08 §5.4).
+    const listingCount = await getDb()
+      .collection('listings')
+      .countDocuments({ categoryId: oid }, options);
+    if (listingCount > 0) {
+      throw new AppError(
+        `Cannot delete a category that has ${listingCount} listing(s) attached. Deactivate it instead.`,
+        409,
+        [
+          {
+            field: 'categoryId',
+            message: `${listingCount} listings reference this category`,
+          },
+        ],
+      );
+    }
+
+    await categories().deleteOne({ _id: oid }, options);
+  });
 }

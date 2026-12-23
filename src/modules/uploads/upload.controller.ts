@@ -27,12 +27,15 @@ function listingFiles(req: Request): UploadInputFile[] {
 }
 
 export const uploadAvatarHandler = catchAsync(async (req, res) => {
-  const data = await uploadAvatar(singleFile(req));
+  const data = await uploadAvatar(req.user?.id as string, singleFile(req));
   sendResponse(res, 201, 'Image uploaded', data);
 });
 
 export const uploadListingImagesHandler = catchAsync(async (req, res) => {
-  const data = await uploadListingImages(listingFiles(req));
+  const data = await uploadListingImages(
+    req.user?.id as string,
+    listingFiles(req),
+  );
   sendResponse(res, 201, 'Images uploaded', data);
 });
 
@@ -42,9 +45,9 @@ export const uploadDocumentHandler = catchAsync(async (req, res) => {
 });
 
 export const deleteUploadHandler = catchAsync(async (req, res) => {
-  const data = await deleteUpload(
-    req.params.publicId as string,
-    req.user?.role === 'admin',
-  );
+  const data = await deleteUpload(req.params.publicId as string, {
+    id: req.user?.id as string,
+    isAdmin: req.user?.role === 'admin',
+  });
   sendResponse(res, 200, 'Upload deleted', data);
 });

@@ -5,10 +5,11 @@
 //  - price is stored as integer poisha; deletion is a soft delete so orders
 //    keep their historical snapshots untouched.
 
-import { ObjectId, type Collection, type Document } from 'mongodb';
+import { ObjectId, type ClientSession, type Collection, type Document } from 'mongodb';
 import { getDb } from '../../config/db.js';
 import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
+import { runInTransaction } from '../../utils/transaction.js';
 import { escapeRegExp } from '../../utils/validation.js';
 import type { Role } from '../../middlewares/auth.middleware.js';
 import type {
@@ -469,7 +470,7 @@ export async function getListingById(
       throw new AppError('Listing not found', 404);
     }
     const incremented = await listings().findOneAndUpdate(
-      { _id: oid },
+      { _id: oid, status: 'approved', isDeleted: false },
       { $inc: { views: 1 } },
       { returnDocument: 'after' },
     );
@@ -543,22 +544,31 @@ export async function getMyListingCounts(
   return counts;
 }
 
-async function assertActiveCategory(categoryId: string): Promise<ObjectId> {
-  const oid = new ObjectId(categoryId);
-  const category = await getDb()
+// Writes to the category document (not just reads it) so that, inside a
+// transaction, a concurrent deleteCategory conflicts with this write and one of
+// the two retries. A plain existence check would let both commit and orphan the
+// listing.
+async function claimActiveCategory(
+  categoryId: ObjectId,
+  session: ClientSession | undefined,
+): Promise<void> {
+  const result = await getDb()
     .collection('categories')
-    .findOne({ _id: oid, isActive: true }, { projection: { _id: 1 } });
-  if (!category) {
+    .updateOne(
+      { _id: categoryId, isActive: true },
+      { $inc: { listingWrites: 1 } },
+      session ? { session } : {},
+    );
+  if (result.matchedCount === 0) {
     throw new AppError('Category not found', 404);
   }
-  return oid;
 }
 
 export async function createListing(
   sellerId: string,
   input: CreateListingInput,
 ): Promise<ListingResponse> {
-  const categoryOid = await assertActiveCategory(input.categoryId);
+  const categoryOid = new ObjectId(input.categoryId);
   const now = new Date();
 
   const document: ListingDocument = {
@@ -579,8 +589,11 @@ export async function createListing(
     updatedAt: now,
   };
 
-  const result = await listings().insertOne(document);
-  const created = await listings().findOne({ _id: result.insertedId });
+  await runInTransaction(async (session) => {
+    await claimActiveCategory(categoryOid, session);
+    await listings().insertOne(document, session ? { session } : {});
+  });
+  const created = await listings().findOne({ _id: document._id });
   if (!created) {
     throw new AppError('Failed to create listing', 500);
   }
@@ -617,9 +630,15 @@ export async function updateListing(
   if (input.price !== undefined) setFields.price = input.price * 100;
   if (input.condition !== undefined) setFields.condition = input.condition;
   if (input.location !== undefined) setFields.location = input.location;
-  if (input.categoryId !== undefined) {
-    setFields.categoryId = await assertActiveCategory(input.categoryId);
-  }
+  // Edit forms resend every field, so only a different value counts as a change.
+  const priceChanged =
+    input.price !== undefined && input.price * 100 !== existing.price;
+  const newCategoryId =
+    input.categoryId !== undefined &&
+    input.categoryId !== existing.categoryId.toHexString()
+      ? new ObjectId(input.categoryId)
+      : null;
+  if (newCategoryId) setFields.categoryId = newCategoryId;
 
   let submittedForApproval = false;
   let unsetRejectionReason = false;
@@ -633,7 +652,7 @@ export async function updateListing(
       .collection('orders')
       .countDocuments({ listingId: oid, status: { $ne: 'cancelled' } });
     if (blockingOrders > 0) {
-      if (input.price !== undefined || input.categoryId !== undefined) {
+      if (priceChanged || newCategoryId) {
         throw new AppError(
           'This listing has existing orders; its price and category cannot be changed',
           409,
@@ -652,14 +671,18 @@ export async function updateListing(
     update.$unset = { rejectionReason: '' };
   }
 
-  const updated = await listings().findOneAndUpdate(
-    { _id: oid },
-    update,
-    { returnDocument: 'after' },
-  );
-  if (!updated) {
-    throw new AppError('Listing not found', 404);
-  }
+  // Conditional on the status read above: if an admin moderated the listing in
+  // the meantime, writing anyway could publish content nobody reviewed.
+  const updated = await runInTransaction(async (session) => {
+    if (newCategoryId) await claimActiveCategory(newCategoryId, session);
+    const doc = await listings().findOneAndUpdate(
+      { _id: oid, status: existing.status, isDeleted: false },
+      update,
+      { returnDocument: 'after', ...(session ? { session } : {}) },
+    );
+    if (!doc) throw staleListing();
+    return doc;
+  });
 
   const [response] = await buildResponses([updated], {
     includeRejectionReason: true,
@@ -691,12 +714,12 @@ export async function deleteListing(
 
   // Soft delete only: historical orders keep their own listingSnapshot.
   const updated = await listings().findOneAndUpdate(
-    { _id: oid },
+    { _id: oid, isDeleted: false },
     { $set: { isDeleted: true, updatedAt: new Date() } },
     { returnDocument: 'after' },
   );
   if (!updated) {
-    throw new AppError('Listing not found', 404);
+    throw new AppError('Listing already deleted', 409);
   }
   const [response] = await buildResponses([updated], {
     includeRejectionReason: true,
@@ -760,6 +783,13 @@ export async function adminListListings(
   };
 }
 
+function staleListing(): AppError {
+  return new AppError(
+    'This listing changed while you were working on it. Reload and try again.',
+    409,
+  );
+}
+
 async function loadForModeration(id: string): Promise<ListingDocument> {
   const listing = await listings().findOne({ _id: new ObjectId(id) });
   if (!listing) {
@@ -775,16 +805,14 @@ export async function approveListing(id: string): Promise<ListingResponse> {
   }
 
   const updated = await listings().findOneAndUpdate(
-    { _id: listing._id },
+    { _id: listing._id, status: 'pending', isDeleted: false },
     {
       $set: { status: 'approved', updatedAt: new Date() },
       $unset: { rejectionReason: '' },
     },
     { returnDocument: 'after' },
   );
-  if (!updated) {
-    throw new AppError('Listing not found', 404);
-  }
+  if (!updated) throw staleListing();
 
   await notifySeller(
     listing.sellerId,
@@ -814,7 +842,7 @@ export async function rejectListing(
   }
 
   const updated = await listings().findOneAndUpdate(
-    { _id: listing._id },
+    { _id: listing._id, status: 'pending', isDeleted: false },
     {
       $set: {
         status: 'rejected',
@@ -824,9 +852,7 @@ export async function rejectListing(
     },
     { returnDocument: 'after' },
   );
-  if (!updated) {
-    throw new AppError('Listing not found', 404);
-  }
+  if (!updated) throw staleListing();
 
   await notifySeller(
     listing.sellerId,
@@ -870,13 +896,11 @@ export async function featureListing(
   }
 
   const updated = await listings().findOneAndUpdate(
-    { _id: listing._id },
+    { _id: listing._id, status: 'approved', isDeleted: false },
     { $set: { isFeatured: input.isFeatured, updatedAt: new Date() } },
     { returnDocument: 'after' },
   );
-  if (!updated) {
-    throw new AppError('Listing not found', 404);
-  }
+  if (!updated) throw staleListing();
 
   const [response] = await buildResponses([updated], {
     includeRejectionReason: true,
