@@ -16,6 +16,10 @@
 //    payment leaves the order `pending` so the buyer can retry payment on
 //    the same order with a new transactionId.
 
+// Vercel type-checks only the files reachable from the entry point, not the
+// whole of tsconfig "include", so the package's typings are referenced here.
+/// <reference path="../../types/sslcommerz-lts.d.ts" />
+
 import { createHash, randomBytes } from 'node:crypto';
 import { ObjectId, type Collection, type Document } from 'mongodb';
 import SSLCommerzPayment from 'sslcommerz-lts';

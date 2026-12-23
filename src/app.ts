@@ -23,10 +23,13 @@ const app: Express = express();
 
 app.disable('x-powered-by');
 // Behind a host's proxy every client would otherwise share the proxy's IP,
-// and with it one rate-limit bucket.
+// and with it one rate-limit bucket. A hop count, never `true`: only the
+// address added by the trusted proxy is believed. Vercel is detected on its
+// own so that a NODE_ENV copied from a local .env cannot switch this off.
 app.set(
   'trust proxy',
-  env.TRUST_PROXY ?? (env.NODE_ENV === 'production' ? 1 : 0),
+  env.TRUST_PROXY ??
+    (env.VERCEL || env.NODE_ENV === 'production' ? 1 : 0),
 );
 
 const corsMiddleware = cors({

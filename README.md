@@ -83,7 +83,7 @@ payment tampering, concurrent duplicates, CORS and malformed input.
 | `SSLCOMMERZ_*`, `PAYMENT_*_URL` | Payments and refunds. The four URLs must be public `https` addresses of this API |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | AI assistant |
 | `SMTP_*`, `SMTP_FROM` | Email |
-| `TRUST_PROXY` | Number of reverse proxies in front (default 1 in production) |
+| `TRUST_PROXY` | Number of reverse proxies in front (default 1 on Vercel or in production) |
 
 In production the server logs a `[config]` warning at start-up for each setting
 that is missing or still points at `localhost`.

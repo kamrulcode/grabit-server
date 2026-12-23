@@ -2,7 +2,7 @@
 // `authenticate`. Counters live in memory, so each server instance counts
 // its own.
 
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { Request } from 'express';
 
 export function userRateLimit(limit: number, message: string) {
@@ -11,8 +11,10 @@ export function userRateLimit(limit: number, message: string) {
     limit,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req: Request) => req.user?.id ?? req.ip ?? 'unknown',
-    validate: { keyGeneratorIpFallback: false },
+    // ipKeyGenerator groups an IPv6 subnet into one bucket, so rotating
+    // addresses cannot reset the limit.
+    keyGenerator: (req: Request) =>
+      req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
     handler: (_req, res) => {
       res.status(429).json({ success: false, message });
     },

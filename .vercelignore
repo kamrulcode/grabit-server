@@ -1,0 +1,3 @@
+# The Vercel CLI uploads a plain .env unless it is listed here.
+.env
+.env.*

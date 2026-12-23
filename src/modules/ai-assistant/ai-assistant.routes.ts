@@ -4,7 +4,7 @@
 // the limiter so the key can be the user id when signed in.
 
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { Request } from 'express';
 import { authenticate, optionalAuthenticate } from '../../middlewares/auth.middleware.js';
 import { authorize } from '../../middlewares/role.middleware.js';
@@ -19,9 +19,9 @@ const aiRateLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req: Request) => req.user?.id ?? req.ip ?? 'unknown',
+  keyGenerator: (req: Request) =>
+    req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
   max: (req: Request) => (req.user ? 20 : 5),
-  validate: { keyGeneratorIpFallback: false },
   handler: (_req, res) => {
     res.status(429).json({
       success: false,

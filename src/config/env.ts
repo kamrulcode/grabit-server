@@ -46,9 +46,11 @@ const envSchema = z.object({
       { message: 'MONGODB_URI must start with mongodb:// or mongodb+srv://' },
     ),
   CLIENT_ORIGIN: commaSeparatedOrigins,
-  // Number of reverse proxies in front of the server (default 1 in
-  // production, 0 otherwise).
+  // Number of reverse proxies in front of the server (default 1 on Vercel or
+  // in production, 0 otherwise).
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
+  // Set by Vercel itself; not something to configure.
+  VERCEL: z.string().optional(),
 
   // Better Auth (client app issues tokens; Express verifies them — docs/09)
   BETTER_AUTH_SECRET: z.string().min(1).optional(),
@@ -90,7 +92,13 @@ const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
 });
 
-const parsedEnv = envSchema.safeParse(process.env);
+// A variable saved with an empty value (easy to do in a host's dashboard)
+// means "not set", not an invalid value that stops the whole API.
+const parsedEnv = envSchema.safeParse(
+  Object.fromEntries(
+    Object.entries(process.env).filter(([, value]) => value !== ''),
+  ),
+);
 
 if (!parsedEnv.success) {
   const issues = parsedEnv.error.issues
@@ -104,10 +112,13 @@ export const env = parsedEnv.data;
 
 // Missing settings that would quietly break a feature in production. Warned
 // rather than fatal so one unconfigured integration cannot take the API down.
-if (env.NODE_ENV === 'production') {
+if (env.NODE_ENV === 'production' || env.VERCEL) {
   const isLocal = (url: string | undefined) =>
     !url || /\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url);
   const warnings: string[] = [];
+  if (env.NODE_ENV !== 'production') {
+    warnings.push('NODE_ENV is not "production" on this deployment');
+  }
   if (isLocal(env.BETTER_AUTH_URL)) {
     warnings.push('BETTER_AUTH_URL is unset or local: sign-in checks will fail');
   }
