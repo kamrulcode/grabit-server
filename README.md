@@ -27,14 +27,14 @@ The separate Next.js frontend owns registration and sign-in through Better Auth.
 
 ### 🌐 API Information
 
-| Information | Value |
-|---|---|
-| Project | Grabit Server |
-| Live API URL | Not deployed yet |
-| Health Check | `GET /health` |
-| API Base Path | `/api/v1` |
-| Runtime | Node.js 20.19+ |
-| Database | MongoDB |
+| Information   | Value            |
+| ------------- | ---------------- |
+| Project       | Grabit Server    |
+| Live API URL  | Not deployed yet |
+| Health Check  | `GET /health`    |
+| API Base Path | `/api/v1`        |
+| Runtime       | Node.js 20.19+   |
+| Database      | MongoDB          |
 
 ---
 
@@ -145,10 +145,10 @@ GET /payments/invoice/:orderId/pdf
 
 Sellers can promote approved listings through paid promotion plans.
 
-| Plan | Duration | Price |
-|---|---:|---:|
-| Weekly | 7 days | ৳499 |
-| Monthly | 30 days | ৳1,499 |
+| Plan    | Duration |  Price |
+| ------- | -------: | -----: |
+| Weekly  |   7 days |   ৳499 |
+| Monthly |  30 days | ৳1,499 |
 
 A maximum of 12 listings can be featured simultaneously.
 
@@ -170,37 +170,37 @@ Email failures are skipped and do not fail the original request.
 
 ### Core Technologies
 
-| Technology | Purpose |
-|---|---|
-| Node.js 20.19+ | JavaScript runtime |
-| Express 5 | REST API framework |
-| TypeScript | Strictly typed development |
-| MongoDB Native Driver | Database operations |
-| MongoDB Aggregation | Analytics and data processing |
-| Better Auth | JWT issuer on the frontend |
-| JOSE | JWT verification |
-| Socket.IO | Real-time communication |
+| Technology            | Purpose                       |
+| --------------------- | ----------------------------- |
+| Node.js 20.19+        | JavaScript runtime            |
+| Express 5             | REST API framework            |
+| TypeScript            | Strictly typed development    |
+| MongoDB Native Driver | Database operations           |
+| MongoDB Aggregation   | Analytics and data processing |
+| Better Auth           | JWT issuer on the frontend    |
+| JOSE                  | JWT verification              |
+| Socket.IO             | Real-time communication       |
 
 ### Supporting Packages
 
-| Package | Purpose |
-|---|---|
-| `express` | HTTP server |
-| `cors` | Cross-origin resource sharing |
-| `helmet` | HTTP security headers |
-| `express-rate-limit` | Request rate limiting |
-| `mongodb` | Database connection |
-| `zod` | Request and environment validation |
-| `dotenv` | Environment configuration |
-| `jose` | JWT verification |
-| `socket.io` | Real-time messaging |
-| `sslcommerz-lts` | Payment gateway |
-| `cloudinary` | Cloud-based file storage |
-| `multer` | File uploads |
-| `nodemailer` | Email delivery |
-| `tsx` | TypeScript development |
-| `typescript` | Type checking and compilation |
-| `socket.io-client` | Socket.IO testing support |
+| Package              | Purpose                            |
+| -------------------- | ---------------------------------- |
+| `express`            | HTTP server                        |
+| `cors`               | Cross-origin resource sharing      |
+| `helmet`             | HTTP security headers              |
+| `express-rate-limit` | Request rate limiting              |
+| `mongodb`            | Database connection                |
+| `zod`                | Request and environment validation |
+| `dotenv`             | Environment configuration          |
+| `jose`               | JWT verification                   |
+| `socket.io`          | Real-time messaging                |
+| `sslcommerz-lts`     | Payment gateway                    |
+| `cloudinary`         | Cloud-based file storage           |
+| `multer`             | File uploads                       |
+| `nodemailer`         | Email delivery                     |
+| `tsx`                | TypeScript development             |
+| `typescript`         | Type checking and compilation      |
+| `socket.io-client`   | Socket.IO testing support          |
 
 ---
 
@@ -262,13 +262,13 @@ GET http://localhost:5000/health
 
 ### Available Scripts
 
-| Command | Description |
-|---|---|
-| `npm run dev` | Start development server |
-| `npm run typecheck` | Run TypeScript checks |
-| `npm run build` | Compile production application |
-| `npm start` | Start production server |
-| `npm test` | Run automated tests |
+| Command             | Description                    |
+| ------------------- | ------------------------------ |
+| `npm run dev`       | Start development server       |
+| `npm run typecheck` | Run TypeScript checks          |
+| `npm run build`     | Compile production application |
+| `npm start`         | Start production server        |
+| `npm test`          | Run automated tests            |
 
 **Authentication dependency:** The frontend application must be running or deployed at `BETTER_AUTH_URL` for authenticated requests to work because the backend retrieves the signing keys from that application.
 
@@ -282,21 +282,21 @@ The complete environment configuration is available in:
 
 **Never commit your `.env` file to Git.**
 
-| Variable | Purpose |
-|---|---|
-| `MONGODB_URI` | Required MongoDB connection string |
-| `MONGODB_DB_NAME` | Database name (default: `grabit`) |
+| Variable                | Purpose                                         |
+| ----------------------- | ----------------------------------------------- |
+| `MONGODB_URI`           | Required MongoDB connection string              |
+| `MONGODB_DB_NAME`       | Database name (default: `grabit`)               |
 | `MONGODB_MAX_POOL_SIZE` | Maximum connections per process (default: `10`) |
-| `CLIENT_ORIGIN` | Allowed frontend origins for CORS and Socket.IO |
-| `BETTER_AUTH_URL` | Frontend Better Auth URL |
-| `CLOUDINARY_*` | Image and document uploads |
-| `SSLCOMMERZ_*` | SSLCommerz payment configuration |
-| `PAYMENT_*_URL` | Payment callback URLs |
-| `GEMINI_API_KEY` | Gemini API key |
-| `GEMINI_MODEL` | Gemini model selection |
-| `SMTP_*` | SMTP configuration |
-| `SMTP_FROM` | Sender email address |
-| `TRUST_PROXY` | Number of trusted reverse proxies |
+| `CLIENT_ORIGIN`         | Allowed frontend origins for CORS and Socket.IO |
+| `BETTER_AUTH_URL`       | Frontend Better Auth URL                        |
+| `CLOUDINARY_*`          | Image and document uploads                      |
+| `SSLCOMMERZ_*`          | SSLCommerz payment configuration                |
+| `PAYMENT_*_URL`         | Payment callback URLs                           |
+| `GEMINI_API_KEY`        | Gemini API key                                  |
+| `GEMINI_MODEL`          | Gemini model selection                          |
+| `SMTP_*`                | SMTP configuration                              |
+| `SMTP_FROM`             | Sender email address                            |
+| `TRUST_PROXY`           | Number of trusted reverse proxies               |
 
 ### Important Configuration Notes
 
@@ -333,38 +333,38 @@ Validation errors additionally include an `errors[]` array.
 
 ### API Endpoint Overview
 
-| Resource | Functionality | Access |
-|---|---|---|
-| `/categories` | List and retrieve categories | Public |
-| `/categories` | Create, update and delete categories | Admin |
-| `/listings` | Browse, view details and locations | Public |
-| `/listings` | Create, edit and promote listings | Owning seller |
-| `/listings` | Delete listings | Owning seller, Admin |
-| `/listings` | Admin listing management, approval, rejection and featuring | Admin |
-| `/orders` | Create orders, view own orders, details and delivery | Order parties |
-| `/orders` | Cancel orders | Buyer; Admin can view and cancel |
-| `/orders` | View seller orders and ship | Owning seller |
-| `/orders` | View all orders and issue refunds | Admin |
-| `/payments` | Initialize payment | Order buyer |
-| `/payments` | Payment gateway callbacks | Verified gateway |
-| `/payments` | View payment ledger | Admin |
-| `/payments` | View receipts and PDF invoices | Order buyer, Admin |
-| `/reviews` | View testimonials and seller reviews | Public |
-| `/reviews` | Create, edit, delete and view own reviews | Buyer |
-| `/reviews` | View all reviews | Admin |
-| `/wishlist` | List, add, remove and check wishlist | Any non-admin |
-| `/conversations` | Manage conversation threads | Participants |
-| `/messages` | Send, retrieve and manage messages | Participants |
-| `/notifications` | List, count and mark notifications as read | Own account |
-| `/promotions` | Manage own promotions | Seller |
-| `/promotions` | View promotion details | Seller, Admin |
-| `/seller-applications` | Submit and view applications | Applicant |
-| `/seller-applications` | Review, approve and reject applications | Admin |
-| `/users` | View and update own profile | Own account |
-| `/users` | Manage accounts, bans, roles and seller status | Admin |
-| `/analytics` | Buyer, seller, admin and public analytics | By role |
-| `/ai` | AI chat and health endpoints | Public / Admin |
-| `/uploads` | Upload avatars, listing images and documents; delete own files | By role, own files |
+| Resource               | Functionality                                                  | Access                           |
+| ---------------------- | -------------------------------------------------------------- | -------------------------------- |
+| `/categories`          | List and retrieve categories                                   | Public                           |
+| `/categories`          | Create, update and delete categories                           | Admin                            |
+| `/listings`            | Browse, view details and locations                             | Public                           |
+| `/listings`            | Create, edit and promote listings                              | Owning seller                    |
+| `/listings`            | Delete listings                                                | Owning seller, Admin             |
+| `/listings`            | Admin listing management, approval, rejection and featuring    | Admin                            |
+| `/orders`              | Create orders, view own orders, details and delivery           | Order parties                    |
+| `/orders`              | Cancel orders                                                  | Buyer; Admin can view and cancel |
+| `/orders`              | View seller orders and ship                                    | Owning seller                    |
+| `/orders`              | View all orders and issue refunds                              | Admin                            |
+| `/payments`            | Initialize payment                                             | Order buyer                      |
+| `/payments`            | Payment gateway callbacks                                      | Verified gateway                 |
+| `/payments`            | View payment ledger                                            | Admin                            |
+| `/payments`            | View receipts and PDF invoices                                 | Order buyer, Admin               |
+| `/reviews`             | View testimonials and seller reviews                           | Public                           |
+| `/reviews`             | Create, edit, delete and view own reviews                      | Buyer                            |
+| `/reviews`             | View all reviews                                               | Admin                            |
+| `/wishlist`            | List, add, remove and check wishlist                           | Any non-admin                    |
+| `/conversations`       | Manage conversation threads                                    | Participants                     |
+| `/messages`            | Send, retrieve and manage messages                             | Participants                     |
+| `/notifications`       | List, count and mark notifications as read                     | Own account                      |
+| `/promotions`          | Manage own promotions                                          | Seller                           |
+| `/promotions`          | View promotion details                                         | Seller, Admin                    |
+| `/seller-applications` | Submit and view applications                                   | Applicant                        |
+| `/seller-applications` | Review, approve and reject applications                        | Admin                            |
+| `/users`               | View and update own profile                                    | Own account                      |
+| `/users`               | Manage accounts, bans, roles and seller status                 | Admin                            |
+| `/analytics`           | Buyer, seller, admin and public analytics                      | By role                          |
+| `/ai`                  | AI chat and health endpoints                                   | Public / Admin                   |
+| `/uploads`             | Upload avatars, listing images and documents; delete own files | By role, own files               |
 
 ### Additional Route Details
 
@@ -411,13 +411,13 @@ The exact callback methods and paths should be followed from the server's regist
 
 ### Rate Limiting
 
-| Resource | Limit |
-|---|---|
-| General API | 300 requests / 15 minutes / IP |
-| AI Assistant — Guest | 5 requests / hour |
-| AI Assistant — Signed-in | 20 requests / hour |
-| Payment Initialization | 10 requests / hour |
-| Uploads | 50 uploads / hour |
+| Resource                 | Limit                          |
+| ------------------------ | ------------------------------ |
+| General API              | 300 requests / 15 minutes / IP |
+| AI Assistant — Guest     | 5 requests / hour              |
+| AI Assistant — Signed-in | 20 requests / hour             |
+| Payment Initialization   | 10 requests / hour             |
+| Uploads                  | 50 uploads / hour              |
 
 ---
 
@@ -557,15 +557,15 @@ The main security test file is:
 
 It checks every registered API route against different account types:
 
-| Account Type | Test Coverage |
-|---|---|
-| Anonymous | Unauthenticated access |
-| Buyer | Buyer permissions |
-| Pending Seller | Seller approval restrictions |
-| Approved Seller | Seller permissions |
+| Account Type     | Test Coverage                  |
+| ---------------- | ------------------------------ |
+| Anonymous        | Unauthenticated access         |
+| Buyer            | Buyer permissions              |
+| Pending Seller   | Seller approval restrictions   |
+| Approved Seller  | Seller permissions             |
 | Suspended Seller | Suspended account restrictions |
-| Admin | Administrative permissions |
-| Banned User | Banned account restrictions |
+| Admin            | Administrative permissions     |
+| Banned User      | Banned account restrictions    |
 
 The test suite also covers:
 
@@ -651,15 +651,15 @@ The first request opens the database connection and builds indexes.
 
 However, there are important limitations.
 
-| Area | Vercel Limitation |
-|---|---|
-| Real-Time Messaging | Not configured for the current Socket.IO deployment |
+| Area                | Vercel Limitation                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| Real-Time Messaging | Not configured for the current Socket.IO deployment                                                  |
 | WebSocket Transport | Requires websocket-only transport and a shared store such as Redis to reach users on other instances |
-| REST Messaging | Supported |
-| Request Body | Approximately 4.5 MB platform limit |
-| Image Uploads | Large uploads may fail despite the API accepting 5 MB per image and 8 images |
-| Seller Documents | 4 MB limit, designed to fit under the platform limit |
-| Rate Limiting | Counters are maintained per function instance |
+| REST Messaging      | Supported                                                                                            |
+| Request Body        | Approximately 4.5 MB platform limit                                                                  |
+| Image Uploads       | Large uploads may fail despite the API accepting 5 MB per image and 8 images                         |
+| Seller Documents    | 4 MB limit, designed to fit under the platform limit                                                 |
+| Rate Limiting       | Counters are maintained per function instance                                                        |
 
 ### Final Deployment Configuration
 
@@ -688,11 +688,11 @@ Accounts are created through the frontend sign-up page.
 
 There is no seed script or shared default password in this repository.
 
-| Role | How to Create |
-|---|---|
-| Buyer | Register through the frontend |
-| Seller | Register as a seller, then get the application approved by an admin |
-| Admin | Register, then update `role: "admin"` on the user document in MongoDB |
+| Role   | How to Create                                                         |
+| ------ | --------------------------------------------------------------------- |
+| Buyer  | Register through the frontend                                         |
+| Seller | Register as a seller, then get the application approved by an admin   |
+| Admin  | Register, then update `role: "admin"` on the user document in MongoDB |
 
 **Submission test credentials:** Add them here once deployed accounts exist.
 
@@ -784,7 +784,7 @@ src/
     └── api-security.test.ts
 ```
 
-*The folder names inside feature modules represent their respective route, controller, service, and validation layers.*
+_The folder names inside feature modules represent their respective route, controller, service, and validation layers._
 
 ---
 
@@ -816,14 +816,14 @@ Client Application
 
 ### Architecture Responsibilities
 
-| Layer | Responsibility |
-|---|---|
-| Routes | Register API endpoints |
-| Controllers | Handle HTTP requests and responses |
-| Services | Implement business logic |
-| Database | Perform MongoDB operations |
+| Layer       | Responsibility                                               |
+| ----------- | ------------------------------------------------------------ |
+| Routes      | Register API endpoints                                       |
+| Controllers | Handle HTTP requests and responses                           |
+| Services    | Implement business logic                                     |
+| Database    | Perform MongoDB operations                                   |
 | Middlewares | Authentication, authorization, validation and error handling |
-| Utilities | Shared response, error and transaction helpers |
+| Utilities   | Shared response, error and transaction helpers               |
 
 **Architecture rule:**
 
