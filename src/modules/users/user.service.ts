@@ -136,6 +136,11 @@ export async function updateMyProfile(
   if (input.name !== undefined) updates.name = input.name;
   if (input.phone !== undefined) updates.phone = input.phone;
   if (input.address !== undefined) updates.address = input.address;
+  if (input.profileImage !== undefined) {
+    // Better Auth reads `image`; keep both views of the avatar in step.
+    updates.profileImage = input.profileImage;
+    updates.image = input.profileImage;
+  }
   if (found.user.role === 'seller') {
     if (input.businessName !== undefined) updates.businessName = input.businessName;
     if (input.businessDescription !== undefined) {
@@ -322,7 +327,14 @@ export async function promoteUserToSeller(
   const result = await runInTransaction(async (session) => {
     const found = await findUser(targetId, session);
     if (!found) throw new AppError('User not found', 404);
-    if (found.user.role === 'seller' || found.user.role === 'admin') {
+    // Also the reinstatement path for suspended or rejected sellers
+    // (docs/08 §3.7).
+    const canPromote =
+      found.user.role !== 'admin' &&
+      (found.user.role !== 'seller' ||
+        found.user.sellerStatus === 'suspended' ||
+        found.user.sellerStatus === 'rejected');
+    if (!canPromote) {
       throw new AppError('User is already a seller or an administrator', 409);
     }
 
@@ -343,6 +355,15 @@ export async function promoteUserToSeller(
       { $set: userUpdate },
       sessionOption,
     );
+
+    // An application still waiting for review is settled by this promotion.
+    await getDb()
+      .collection('sellerApplications')
+      .updateMany(
+        { userId: found.user._id, status: 'pending' },
+        { $set: { status: 'approved', reviewedBy: adminOid, reviewedAt: now } },
+        sessionOption,
+      );
 
     const applicationId = new ObjectId();
     await getDb()

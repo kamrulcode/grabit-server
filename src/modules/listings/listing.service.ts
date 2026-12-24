@@ -178,6 +178,13 @@ async function hiddenSellerIds(): Promise<ObjectId[]> {
   return [...ids.values()];
 }
 
+export async function isSellerHidden(sellerId: ObjectId): Promise<boolean> {
+  const seller = (await fetchUsersByIds([sellerId])).get(sellerId.toHexString());
+  return Boolean(
+    seller && (seller.isBanned || seller.sellerStatus === 'suspended'),
+  );
+}
+
 interface ResponseOptions {
   includeRejectionReason?: boolean;
   includeDeleted?: boolean;

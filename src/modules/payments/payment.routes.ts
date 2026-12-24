@@ -23,6 +23,8 @@ import {
   receiptOrderIdParamSchema,
 } from './payment.validation.js';
 
+import { userRateLimit } from '../../middlewares/rate-limit.middleware.js';
+
 const router = Router();
 
 // Session init: the order's buyer (service re-checks ownership + state).
@@ -30,6 +32,7 @@ router.post(
   '/init',
   authenticate,
   authorize('user', 'seller'),
+  userRateLimit(10, 'Too many payment attempts. Try again in an hour.'),
   validateRequest({ body: initPaymentBodySchema }),
   initPaymentHandler,
 );

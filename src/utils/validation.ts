@@ -19,6 +19,22 @@ export function isCloudinaryImageUrl(value: string): boolean {
   }
 }
 
+// Seller documents: a file in a private folder, either the public delivery
+// type (older uploads, pasted links) or Cloudinary's private type.
+export function isCloudinaryDocumentUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'res.cloudinary.com' &&
+      /^\/[^/]+\/image\/(upload|private)\/.+/.test(url.pathname) &&
+      url.pathname.includes('/private/')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const cloudinaryImageUrlSchema = z
   .string()
   .trim()

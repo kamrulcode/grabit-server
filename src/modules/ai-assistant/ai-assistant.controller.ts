@@ -1,7 +1,8 @@
 // AI assistant HTTP handlers. The chat endpoint is public (optional auth
 // only decides which rate-limit bucket applies); the health check is
 // admin-only. Gemini failures degrade gracefully: retrieval results are
-// still returned, with a generic 503 — provider detail never leaks.
+// still returned, with the failure's status (429/502/503/504) and a generic
+// sentence — provider detail never leaks.
 
 import { catchAsync } from '../../utils/catch-async.js';
 import { sendResponse } from '../../utils/api-response.js';
@@ -19,9 +20,12 @@ export const chatHandler = catchAsync(async (req, res) => {
     sendResponse(res, 200, 'Assistant responded', data);
   } catch (error) {
     if (error instanceof AiUnavailableError) {
-      res.status(503).json({
+      if (error.retryAfterSeconds) {
+        res.set('Retry-After', String(error.retryAfterSeconds));
+      }
+      res.status(error.status).json({
         success: false,
-        message: 'The assistant is unavailable right now.',
+        message: error.message,
         data: {
           reply: error.fallbackReply,
           suggestedListings: error.suggestedListings,

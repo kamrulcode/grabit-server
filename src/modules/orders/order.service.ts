@@ -19,7 +19,11 @@ import {
   type Document,
 } from 'mongodb';
 import { getDb } from '../../config/db.js';
-import { formatBdt, type ListingDocument } from '../listings/listing.service.js';
+import {
+  formatBdt,
+  isSellerHidden,
+  type ListingDocument,
+} from '../listings/listing.service.js';
 import {
   generateTransactionId,
   initiateGatewayRefund,
@@ -492,7 +496,11 @@ export async function createOrder(
   const listingOid = new ObjectId(input.listingId);
 
   const listing = await listings().findOne({ _id: listingOid });
-  if (!listing || listing.isDeleted) {
+  if (
+    !listing ||
+    listing.isDeleted ||
+    (await isSellerHidden(listing.sellerId))
+  ) {
     throw new AppError('Listing not found', 404);
   }
   if (listing.sellerId.toHexString() === buyerId) {
@@ -512,12 +520,34 @@ export async function createOrder(
     listingId: listingOid,
     status: 'pending',
   });
-  if (existing) {
-    const [response] = await buildResponses([existing], {
+  if (existing && existing.amount === listing.price) {
+    // The buyer may have corrected the address on this attempt.
+    const updated = await orders().findOneAndUpdate(
+      { _id: existing._id, status: 'pending', paymentStatus: { $ne: 'paid' } },
+      { $set: { shippingAddress: input.shippingAddress, updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+    const [response] = await buildResponses([updated ?? existing], {
       id: buyerId,
       role: 'user',
     });
     return response as OrderResponse;
+  }
+  if (existing) {
+    // The price changed since that attempt: never charge the old one. A late
+    // payment against the cancelled order is held for reconciliation.
+    const cancelledAt = new Date();
+    await orders().updateOne(
+      { _id: existing._id, status: 'pending', paymentStatus: { $ne: 'paid' } },
+      {
+        $set: {
+          status: 'cancelled',
+          cancelReason: 'The listing price changed before payment',
+          'timeline.cancelledAt': cancelledAt,
+          updatedAt: cancelledAt,
+        },
+      },
+    );
   }
 
   const now = new Date();

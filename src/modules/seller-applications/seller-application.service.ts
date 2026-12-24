@@ -2,6 +2,7 @@
 // Creating an application never changes the user's role — approval does.
 
 import { ObjectId, type ClientSession, type Collection, type Document } from 'mongodb';
+import { parseAssetUrl, signDocumentUrl } from '../../config/cloudinary.js';
 import { getDb } from '../../config/db.js';
 import type { PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
@@ -23,12 +24,51 @@ export interface SellerApplicationDocument {
   businessName: string;
   businessDescription: string;
   nidOrDocument: string;
+  // Absent on applications filed before uploads recorded them.
+  documentUrl?: string;
+  documentPublicId?: string;
+  documentFileName?: string;
+  documentFileType?: string;
   status: 'pending' | 'approved' | 'rejected';
   source: 'registration' | 'upgrade' | 'admin_promotion';
   reviewedBy?: ObjectId;
   reviewedAt?: Date;
   rejectionReason?: string;
   createdAt: Date;
+}
+
+const DOCUMENT_MIME_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+};
+
+// The id and type are read from the URL rather than taken from the request,
+// so they cannot disagree with the file it points to.
+function documentFields(url: string, fileName: string | undefined) {
+  const asset = parseAssetUrl(url);
+  const fileType = DOCUMENT_MIME_TYPES[asset?.format.toLowerCase() ?? ''];
+  return {
+    documentUrl: url,
+    ...(asset ? { documentPublicId: asset.publicId } : {}),
+    ...(fileName ? { documentFileName: fileName } : {}),
+    ...(fileType ? { documentFileType: fileType } : {}),
+  };
+}
+
+// Where the document is, and what it is called, goes only to an admin reading
+// one application.
+function withoutDocument({
+  nidOrDocument,
+  documentUrl,
+  documentPublicId,
+  documentFileName,
+  documentFileType,
+  ...rest
+}: SellerApplicationDocument) {
+  return rest;
 }
 
 function applications(): Collection<SellerApplicationDocument> {
@@ -84,6 +124,7 @@ export async function createSellerApplication(
     businessName: input.businessName,
     businessDescription: input.businessDescription,
     nidOrDocument: input.nidOrDocument,
+    ...documentFields(input.nidOrDocument, input.documentFileName),
     status: 'pending',
     // Registration-as-seller (Path A: the account was created seller/pending
     // by the Better Auth sign-up hook) vs an existing buyer upgrading (Path B).
@@ -143,10 +184,7 @@ function toApplicantSummary(
   return summary;
 }
 
-export type MySellerApplicationResponse = Omit<
-  SellerApplicationDocument,
-  'nidOrDocument'
->;
+export type MySellerApplicationResponse = ReturnType<typeof withoutDocument>;
 
 export async function getMySellerApplication(
   userId: string,
@@ -157,14 +195,12 @@ export async function getMySellerApplication(
     .limit(1)
     .toArray()
     .then((rows) => rows[0] ?? null);
-  if (!application) return null;
   // The applicant never gets their own document URL back (docs/08 §4.2).
-  const { nidOrDocument: _omitted, ...rest } = application;
-  return rest;
+  return application ? withoutDocument(application) : null;
 }
 
 export interface AdminSellerApplicationListItem
-  extends Omit<SellerApplicationDocument, 'nidOrDocument'> {
+  extends MySellerApplicationResponse {
   applicant: ApplicantSummary | null;
 }
 
@@ -205,9 +241,9 @@ export async function listSellerApplications(
   ]);
 
   const applicants = await fetchUsersByIds(docs.map((d) => d.userId));
-  const data = docs.map(({ nidOrDocument: _omitted, ...rest }) => ({
-    ...rest,
-    applicant: toApplicantSummary(applicants.get(rest.userId.toHexString())),
+  const data = docs.map((doc) => ({
+    ...withoutDocument(doc),
+    applicant: toApplicantSummary(applicants.get(doc.userId.toHexString())),
   }));
 
   return {
@@ -237,10 +273,12 @@ export async function getSellerApplicationById(id: string) {
 
   return {
     ...application,
+    nidOrDocument: signDocumentUrl(application.nidOrDocument),
+    ...(application.documentUrl
+      ? { documentUrl: signDocumentUrl(application.documentUrl) }
+      : {}),
     applicant: toApplicantSummary(applicants.get(application.userId.toHexString())),
-    previousApplications: previousApplications.map(
-      ({ nidOrDocument: _omitted, ...rest }) => rest,
-    ),
+    previousApplications: previousApplications.map(withoutDocument),
   };
 }
 

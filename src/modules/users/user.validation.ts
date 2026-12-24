@@ -3,8 +3,10 @@
 // schema, so the allowlist strips them even if a client sends them.
 
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import {
   booleanQuerySchema,
+  cloudinaryImageUrlSchema,
   limitQuerySchema,
   objectIdSchema,
   pageQuerySchema,
@@ -27,18 +29,22 @@ const optionalTrimmedString = (max: number) =>
 export const updateMyProfileBodySchema = z
   .object({
     name: z.string().trim().min(2).max(60).optional(),
-    phone: z.preprocess(
-      (value) => {
-        if (typeof value !== 'string') return value;
-        const trimmed = value.trim();
-        return trimmed === '' ? undefined : trimmed;
-      },
-      z
-        .string()
-        .regex(/^(\+880|0)1[3-9]\d{8}$/, 'Enter a valid Bangladeshi phone number')
-        .optional(),
-    ),
+    // An empty string clears the number.
+    phone: z
+      .string()
+      .trim()
+      .regex(/^$|^(\+880|0)1[3-9]\d{8}$/, 'Enter a valid Bangladeshi phone number')
+      .optional(),
     address: z.string().trim().max(200).optional(),
+    profileImage: cloudinaryImageUrlSchema
+      .refine(
+        (value) =>
+          !env.CLOUDINARY_CLOUD_NAME ||
+          (URL.canParse(value) &&
+            new URL(value).pathname.startsWith(`/${env.CLOUDINARY_CLOUD_NAME}/`)),
+        { message: 'Image must come from this site’s uploads' },
+      )
+      .optional(),
     businessName: z.string().trim().min(2).max(80).optional(),
     businessDescription: z.string().trim().min(20).max(500).optional(),
   })

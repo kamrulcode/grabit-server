@@ -11,8 +11,12 @@ const commaSeparatedOrigins = z
   .transform((value) =>
     value
       .split(',')
-      .map((origin) => origin.trim().replace(/\/$/, ''))
-      .filter(Boolean),
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+      // The browser's Origin header never has a path or trailing slash.
+      .map((origin) =>
+        URL.canParse(origin) ? new URL(origin).origin : origin,
+      ),
   )
   .refine(
     (origins) =>
@@ -42,6 +46,15 @@ const envSchema = z.object({
       { message: 'MONGODB_URI must start with mongodb:// or mongodb+srv://' },
     ),
   CLIENT_ORIGIN: commaSeparatedOrigins,
+  // Database holding the data, whatever the URI names (default "grabit"), and
+  // the most connections one process may open (default 10).
+  MONGODB_DB_NAME: z.string().min(1).optional(),
+  MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(1).max(500).optional(),
+  // Number of reverse proxies in front of the server (default 1 on Vercel or
+  // in production, 0 otherwise).
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
+  // Set by Vercel itself; not something to configure.
+  VERCEL: z.string().optional(),
 
   // Better Auth (client app issues tokens; Express verifies them — docs/09)
   BETTER_AUTH_SECRET: z.string().min(1).optional(),
@@ -83,7 +96,13 @@ const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
 });
 
-const parsedEnv = envSchema.safeParse(process.env);
+// A variable saved with an empty value (easy to do in a host's dashboard)
+// means "not set", not an invalid value that stops the whole API.
+const parsedEnv = envSchema.safeParse(
+  Object.fromEntries(
+    Object.entries(process.env).filter(([, value]) => value !== ''),
+  ),
+);
 
 if (!parsedEnv.success) {
   const issues = parsedEnv.error.issues
@@ -94,4 +113,39 @@ if (!parsedEnv.success) {
 }
 
 export const env = parsedEnv.data;
+
+// Missing settings that would quietly break a feature in production. Warned
+// rather than fatal so one unconfigured integration cannot take the API down.
+if (env.NODE_ENV === 'production' || env.VERCEL) {
+  const isLocal = (url: string | undefined) =>
+    !url || /\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url);
+  const warnings: string[] = [];
+  if (env.NODE_ENV !== 'production') {
+    warnings.push('NODE_ENV is not "production" on this deployment');
+  }
+  if (isLocal(env.BETTER_AUTH_URL)) {
+    warnings.push('BETTER_AUTH_URL is unset or local: sign-in checks will fail');
+  }
+  if (env.CLIENT_ORIGIN.some(isLocal)) {
+    warnings.push('CLIENT_ORIGIN is unset or local: CORS will reject the site');
+  }
+  if (env.SSLCOMMERZ_STORE_ID) {
+    for (const key of [
+      'PAYMENT_SUCCESS_URL',
+      'PAYMENT_FAIL_URL',
+      'PAYMENT_CANCEL_URL',
+      'PAYMENT_IPN_URL',
+    ] as const) {
+      if (isLocal(env[key])) {
+        warnings.push(`${key} is unset or local: the gateway cannot reach it`);
+      }
+    }
+  } else {
+    warnings.push('SSLCOMMERZ_STORE_ID is unset: payments are disabled');
+  }
+  if (!env.CLOUDINARY_CLOUD_NAME) warnings.push('Cloudinary is unset: uploads are disabled');
+  if (!env.GEMINI_API_KEY) warnings.push('GEMINI_API_KEY is unset: the assistant is disabled');
+  if (!env.SMTP_HOST) warnings.push('SMTP_HOST is unset: email notifications are disabled');
+  for (const warning of warnings) console.warn(`[config] ${warning}`);
+}
 export type Env = z.infer<typeof envSchema>;

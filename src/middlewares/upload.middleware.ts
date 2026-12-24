@@ -31,8 +31,11 @@ function handleMulter(
           next(new AppError('Unexpected file field', 422));
           return;
         }
+        next(new AppError('Invalid upload', 422));
+        return;
       }
-      next(error);
+      // Everything else from memory storage is a broken multipart body.
+      next(new AppError('Malformed upload request', 400));
     });
   };
 }
@@ -48,8 +51,11 @@ function single(fieldName: string, maxFileSizeMb: number) {
 /** Avatar: one image, ≤ 2 MB. */
 export const uploadAvatar = single('file', 2);
 
-/** Seller document: one image or PDF, ≤ 5 MB (service sniffs the type). */
-export const uploadDocument = single('file', 5);
+/**
+ * Seller document: one image or PDF, ≤ 4 MB (service sniffs the type). Kept
+ * under the ~4.5 MB request body cap of the serverless host.
+ */
+export const uploadDocument = single('file', 4);
 
 /** Listing images: `images` (or `files`) fields, ≤ 8 files, ≤ 5 MB each. */
 export const uploadListingImages = handleMulter(

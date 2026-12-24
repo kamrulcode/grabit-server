@@ -118,6 +118,7 @@ before(async () => {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGODB_URI: uri,
+    MONGODB_DB_NAME: new URL(uri).pathname.slice(1),
     BETTER_AUTH_URL: issuer,
     SSLCOMMERZ_STORE_ID: 'test-store',
     SSLCOMMERZ_STORE_PASSWORD: STORE_PASSWORD,
@@ -276,13 +277,16 @@ function callback(tranId: string, valId = 'VAL-1', extra: Record<string, string>
   return new URLSearchParams({ tran_id: tranId, val_id: valId, ...extra });
 }
 
+// Signs the way the gateway does (SSLCommerz's own hash-verify routine).
 function signCallback(fields: Record<string, string>): string {
   const md5 = (v: string) => createHash('md5').update(v).digest('hex');
-  let sign = md5(STORE_PASSWORD);
-  for (const key of Object.keys(fields)) {
-    sign += `&${key}=${md5(fields[key])}`;
-  }
-  return md5(sign);
+  const signed: Record<string, string> = { ...fields, store_passwd: md5(STORE_PASSWORD) };
+  return md5(
+    Object.keys(signed)
+      .sort()
+      .map((key) => `${key}=${signed[key]}`)
+      .join('&'),
+  );
 }
 
 async function orderDoc(id: string) {
@@ -376,6 +380,28 @@ test('order creation derives amount/seller from the database and validates', asy
     (await call('POST', '/orders', undefined, { listingId: desk._id.toHexString(), shippingAddress })).status,
     401,
   );
+});
+
+test('checking out again keeps the new address, and a changed price gets a new order', async () => {
+  const { order, seed } = await freshOrder('buyer', 100_000);
+  const checkout = (address: Record<string, string>) =>
+    call('POST', '/orders', 'buyer', {
+      listingId: seed._id.toHexString(),
+      shippingAddress: address,
+    });
+
+  const corrected = await checkout({ ...shippingAddress, addressLine: '34 Corrected Road' });
+  assert.equal(corrected.data._id, order._id, 'same order is reused');
+  assert.equal(
+    (await orderDoc(order._id))?.shippingAddress.addressLine,
+    '34 Corrected Road',
+  );
+
+  await db.collection('listings').updateOne({ _id: seed._id }, { $set: { price: 120_000 } });
+  const repriced = await checkout(shippingAddress);
+  assert.notEqual(repriced.data._id, order._id);
+  assert.equal(repriced.data.amount, 120_000);
+  assert.equal((await orderDoc(order._id))?.status, 'cancelled');
 });
 
 test('payment init guards, transaction ids and DB-derived charge amount', async () => {

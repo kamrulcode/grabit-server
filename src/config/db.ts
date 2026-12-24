@@ -1,26 +1,51 @@
 // MongoDB connection using the official mongodb driver.
-// A single client is created on startup (server.ts) and shared by all modules.
+// One client per process, shared by all modules: opened at startup on a
+// persistent server (server.ts) or by the first request on Vercel, and closed
+// only on shutdown. The driver reconnects it by itself after an interruption.
 
+import { attachDatabasePool } from '@vercel/functions';
 import { MongoClient, type Db } from 'mongodb';
 import { env } from './env.js';
 
 let client: MongoClient | null = null;
 let database: Db | null = null;
 
-export async function connectDb(): Promise<Db> {
-  if (database) {
-    return database;
-  }
+let connecting: Promise<Db> | null = null;
 
-  client = new MongoClient(env.MONGODB_URI, {
-    serverSelectionTimeoutMS: 5000,
+async function openConnection(): Promise<Db> {
+  const next = new MongoClient(env.MONGODB_URI, {
+    maxPoolSize: env.MONGODB_MAX_POOL_SIZE ?? 10,
+    // Short on Vercel so idle sockets are gone before an instance is
+    // suspended; longer on a persistent server to avoid needless reconnects.
+    maxIdleTimeMS: env.VERCEL ? 5_000 : 60_000,
+    // Long enough to ride out an Atlas primary election.
+    serverSelectionTimeoutMS: 10_000,
+    connectTimeoutMS: 10_000,
+    waitQueueTimeoutMS: 10_000,
   });
-
-  await client.connect();
-  database = client.db();
-
+  // Keeps a Vercel instance awake until its idle connections are released.
+  attachDatabasePool(next);
+  try {
+    await next.connect();
+  } catch (error) {
+    await next.close();
+    throw error;
+  }
+  client = next;
+  // Not taken from the URI. Must match the client app's database.
+  database = next.db(env.MONGODB_DB_NAME ?? 'grabit');
   console.log(`MongoDB connected (database: ${database.databaseName})`);
   return database;
+}
+
+// Concurrent callers share one attempt; a failed attempt is retried by the
+// next caller.
+export function connectDb(): Promise<Db> {
+  if (database) return Promise.resolve(database);
+  connecting ??= openConnection().finally(() => {
+    connecting = null;
+  });
+  return connecting;
 }
 
 export function getDb(): Db {

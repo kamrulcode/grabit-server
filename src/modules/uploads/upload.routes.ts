@@ -18,15 +18,27 @@ import {
 } from './upload.controller.js';
 import { deleteUploadParamSchema } from './upload.validation.js';
 
+import { userRateLimit } from '../../middlewares/rate-limit.middleware.js';
+
 const router = Router();
 
-router.post('/avatar', authenticate, uploadAvatarFile, uploadAvatarHandler);
+// One bucket across all three upload kinds (docs/08 §1).
+const uploadLimit = userRateLimit(50, 'Too many uploads. Try again in an hour.');
+
+router.post(
+  '/avatar',
+  authenticate,
+  uploadLimit,
+  uploadAvatarFile,
+  uploadAvatarHandler,
+);
 
 router.post(
   '/listing-images',
   authenticate,
   authorize('seller'),
   requireApprovedSeller,
+  uploadLimit,
   uploadListingImagesFile,
   uploadListingImagesHandler,
 );
@@ -35,6 +47,7 @@ router.post(
   '/document',
   authenticate,
   authorize('user', 'seller'),
+  uploadLimit,
   uploadDocumentFile,
   uploadDocumentHandler,
 );

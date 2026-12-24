@@ -15,26 +15,31 @@
 //     so a hallucinated product can never become a card.
 //
 // The Gemini key lives only in server env; all calls go through the
-// REST API below with a 10s timeout and one retry on 5xx/timeout.
-// Provider errors are logged server-side (with AI_* codes) and never
-// surface detail to the client (docs/12 §7).
+// REST API below with a 10s timeout and one retry on 5xx/timeout/network
+// errors. The provider's own error is logged server-side (with AI_* codes,
+// key redacted); clients get a status and a generic sentence (docs/12 §7).
 
 import { ObjectId, type Document } from 'mongodb';
 import { getDb } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { formatBdt, type ListingDocument } from '../listings/listing.service.js';
 import { escapeRegExp } from '../../utils/validation.js';
-import { AppError } from '../../utils/app-error.js';
 import type { ChatInput, ChatTurn } from './ai-assistant.validation.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+// gemini-2.5-flash, the previous default, answers 404 to newer API keys.
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_TIMEOUT_MS = 10_000;
+const GEMINI_RETRY_DELAY_MS = 500;
+// Thinking tokens count against this; the prompt is what keeps replies short.
+const MAX_OUTPUT_TOKENS = 1_024;
 const MAX_RETRIEVED_LISTINGS = 8;
 const DESCRIPTION_EXCERPT_CHARS = 150;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 const UNAVAILABLE_MESSAGE = 'The assistant is unavailable right now.';
+const BUSY_MESSAGE = 'The assistant is busy right now. Please try again in a few minutes.';
+const SLOW_MESSAGE = 'The assistant is taking too long. Try again?';
 
 export interface SuggestedListing {
   _id: ObjectId;
@@ -60,38 +65,82 @@ export interface ChatResult {
   suggestedCategories: SuggestedCategory[];
 }
 
+type GeminiFailure =
+  | 'not_configured'
+  | 'auth'
+  | 'model_not_found'
+  | 'bad_request'
+  | 'quota'
+  | 'overloaded'
+  | 'provider_error'
+  | 'empty_response'
+  | 'timeout'
+  | 'network';
+
+// What each failure is logged as, and what the client is told. A rejected
+// key answers like a missing one, so neither confirms the key's state.
+const FAILURES: Record<GeminiFailure, { code: string; status: number; message: string }> = {
+  not_configured: { code: 'AI_NOT_CONFIGURED', status: 503, message: UNAVAILABLE_MESSAGE },
+  auth: { code: 'AI_AUTH_FAILED', status: 503, message: UNAVAILABLE_MESSAGE },
+  model_not_found: { code: 'AI_MODEL_NOT_FOUND', status: 502, message: UNAVAILABLE_MESSAGE },
+  bad_request: { code: 'AI_BAD_REQUEST', status: 502, message: UNAVAILABLE_MESSAGE },
+  quota: { code: 'AI_QUOTA_EXCEEDED', status: 429, message: BUSY_MESSAGE },
+  overloaded: { code: 'AI_OVERLOADED', status: 503, message: BUSY_MESSAGE },
+  provider_error: { code: 'AI_PROVIDER_ERROR', status: 502, message: UNAVAILABLE_MESSAGE },
+  empty_response: { code: 'AI_EMPTY_RESPONSE', status: 502, message: UNAVAILABLE_MESSAGE },
+  timeout: { code: 'AI_TIMEOUT', status: 504, message: SLOW_MESSAGE },
+  network: { code: 'AI_NETWORK_ERROR', status: 502, message: UNAVAILABLE_MESSAGE },
+};
+
+const RETRYABLE: ReadonlySet<GeminiFailure> = new Set([
+  'overloaded',
+  'provider_error',
+  'timeout',
+  'network',
+]);
+
+class GeminiError extends Error {
+  readonly kind: GeminiFailure;
+  readonly retryAfterSeconds: number | undefined;
+
+  constructor(kind: GeminiFailure, detail: string, retryAfterSeconds?: number) {
+    super(detail);
+    this.name = 'GeminiError';
+    this.kind = kind;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 // Thrown when Gemini itself fails after retrieval succeeded. Carries the
-// real listings so the controller can return them with a 503 + fallback
-// reply (graceful degradation, docs/12 §7) instead of hiding them.
+// real listings so the controller can return them with the error status and
+// a fallback reply (graceful degradation, docs/12 §7) instead of hiding them.
 export class AiUnavailableError extends Error {
+  readonly status: number;
+  readonly retryAfterSeconds: number | undefined;
   readonly suggestedListings: SuggestedListing[];
   readonly suggestedCategories: SuggestedCategory[];
   readonly fallbackReply: string;
 
   constructor(
+    failure: { status: number; message: string; retryAfterSeconds?: number | undefined },
     suggestedListings: SuggestedListing[],
     suggestedCategories: SuggestedCategory[],
   ) {
-    super(UNAVAILABLE_MESSAGE);
+    super(failure.message);
     this.name = 'AiUnavailableError';
+    this.status = failure.status;
+    this.retryAfterSeconds = failure.retryAfterSeconds;
     this.suggestedListings = suggestedListings;
     this.suggestedCategories = suggestedCategories;
     this.fallbackReply =
       suggestedListings.length > 0
         ? `I found ${suggestedListings.length} matching listing${suggestedListings.length === 1 ? '' : 's'}, but I couldn't write a summary just now.`
-        : UNAVAILABLE_MESSAGE;
-  }
-}
-
-class GeminiUnavailableError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'GeminiUnavailableError';
+        : failure.message;
   }
 }
 
 function geminiModel(): string {
-  return env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  return env.GEMINI_MODEL?.trim().replace(/^models\//, '') || DEFAULT_MODEL;
 }
 
 function geminiApiKey(): string | undefined {
@@ -180,7 +229,51 @@ const STOPWORDS = new Set([
   'how', 'do', 'does', 'what', 'when', 'where', 'why', 'can', 'could', 'should',
   'work', 'works', 'working', 'much', 'many', 'tell', 'about', 'explain', 'help',
   'grabit', 'sell', 'selling', 'seller', 'sellers', 'purchase', 'order',
+  // Chit-chat and request words: searching for them matches nothing useful.
+  'hello', 'hi', 'hey', 'thanks', 'thank', 'yes', 'no', 'not', 'ok', 'okay', 'am',
+  'will', 'would', 'may', 'might', 'must', 'don', 'doesn', 'isn', 'aren', 're', 've', 'll',
+  'your', 'our', 'their', 'them', 'they', 'he', 'she', 'who', 'which', 'there', 'here',
+  'have', 'has', 'got', 'give', 'see', 'tell', 'also', 'just', 'really', 'very', 'nice',
+  'great', 'today', 'now', 'right', 'currently', 'all', 'other', 'another', 'one', 'ones',
+  'recommend', 'recommendation', 'suggest', 'suggestion', 'browse', 'search', 'shop',
+  'shopping', 'offer', 'deal', 'gift', 'option', 'list', 'listed', 'listing', 'product',
+  'item', 'stuff', 'thing', 'category', 'categories', 'kind', 'type', 'available',
+  'availability', 'stock', 'sale', 'price', 'priced', 'cost', 'budget',
 ]);
+
+// The message asks to see products even when it names none ("show me something").
+const BROWSE_REQUEST =
+  /\b(recommend\w*|suggest\w*|show|browse|listings?|products?|items?|deals?|gifts?|buy|shop|shopping|available|for sale|something|anything|latest|newest|popular)\b/;
+
+// Spellings shoppers use that differ from the category's name.
+const CATEGORY_ALIASES: Record<string, string> = { jewellery: 'jewelry' };
+
+/** "Toys and Baby Products" is asked for as "toys" or as "baby". */
+function categoryPhrases(category: CategoryRef): string[] {
+  const parts = category.name
+    .toLowerCase()
+    .split(/\s*(?:\band\b|&|,|\/)\s*/)
+    .map((part) => part.replace(/\s+products?$/, '').trim())
+    .filter((part) => part.length >= 3);
+  const phrases = [category.name.toLowerCase(), category.slug.replace(/-/g, ' '), ...parts];
+  for (const part of parts) {
+    const alias = CATEGORY_ALIASES[part];
+    if (alias) phrases.push(alias);
+  }
+  return phrases;
+}
+
+function mentions(lower: string, phrase: string): boolean {
+  const stem = phrase.length > 3 ? phrase.replace(/s$/, '') : phrase;
+  return new RegExp(`\\b${escapeRegExp(stem)}s?\\b`).test(lower);
+}
+
+/** "chairs" also has to find "chair". */
+function singular(token: string): string {
+  return token.length > 3 && token.endsWith('s') && !token.endsWith('ss')
+    ? token.slice(0, -1)
+    : token;
+}
 
 function parseAmount(raw: string, suffix?: string): number | undefined {
   const value = Number(raw.replace(/,/g, ''));
@@ -231,7 +324,7 @@ function extractPriceBounds(lower: string): {
 
   const maxMatch = lower.match(
     new RegExp(
-      String.raw`(?:under|below|less than|within|up to|maximum|max(?:imum)?(?: of)?|no more than)\s*(?:৳|bdt|taka|tk)?\s*${AMOUNT}`,
+      String.raw`(?:under|below|less than|within|up to|maximum|max(?:imum)?(?: of)?|no more than|budget(?: is| of)?)\s*(?:৳|bdt|taka|tk)?\s*${AMOUNT}`,
     ),
   );
   const minMatch = lower.match(
@@ -293,18 +386,14 @@ export function extractConstraints(
     }
   }
 
-  // Category: match active category names/slug words in the message.
+  // Category: match an active category's name, or one half of it.
   let categoryId: ObjectId | undefined;
   let matchedCategory: CategoryRef | undefined;
   const sortedCategories = [...categories].sort(
     (a, b) => b.name.length - a.name.length,
   );
   for (const category of sortedCategories) {
-    const slugWords = category.slug.replace(/-/g, ' ');
-    if (
-      lower.includes(category.name.toLowerCase()) ||
-      lower.includes(slugWords)
-    ) {
+    if (categoryPhrases(category).some((phrase) => mentions(lower, phrase))) {
       categoryId = category._id;
       matchedCategory = category;
       break;
@@ -317,10 +406,10 @@ export function extractConstraints(
     (location ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean),
   );
   const matchedCategoryWords = new Set(
-    [
-      ...(matchedCategory?.name.toLowerCase().split(/[^a-z0-9]+/) ?? []),
-      ...(matchedCategory?.slug.replace(/-/g, ' ').split(/[^a-z0-9]+/) ?? []),
-    ].filter(Boolean),
+    (matchedCategory ? categoryPhrases(matchedCategory) : [])
+      .flatMap((phrase) => phrase.split(/[^a-z0-9]+/))
+      .filter(Boolean)
+      .map(singular),
   );
   const conditionWords = new Set(
     CONDITION_PHRASES.flatMap((p) => p.phrase.split(/[^a-z0-9]+/)),
@@ -328,19 +417,22 @@ export function extractConstraints(
 
   const keywords: string[] = [];
   for (const token of lower.split(/[^a-z0-9]+/).filter(Boolean)) {
+    const term = singular(token);
     if (
+      // A lone letter ("what's" leaves an "s") would match every listing.
+      token.length < 2 ||
       STOPWORDS.has(token) ||
+      STOPWORDS.has(term) ||
       conditionWords.has(token) ||
       matchedLocationWords.has(token) ||
-      matchedCategoryWords.has(token) ||
-      /^\d+$/.test(token) ||
-      token === 'k' ||
+      matchedCategoryWords.has(term) ||
+      /^\d+(k|lakh|lac)?$/.test(token) ||
       token === 'lakh' ||
       token === 'lac'
     ) {
       continue;
     }
-    if (!keywords.includes(token)) keywords.push(token);
+    if (!keywords.includes(term)) keywords.push(term);
   }
 
   const constraints: ExtractedConstraints = { keywords, conditions, sort };
@@ -349,6 +441,21 @@ export function extractConstraints(
   if (location !== undefined) constraints.location = location;
   if (categoryId !== undefined) constraints.categoryId = categoryId;
   return constraints;
+}
+
+/** Greetings and how-to questions name nothing to search for: show no cards. */
+function asksForListings(constraints: ExtractedConstraints, message: string): boolean {
+  const lower = message.trim().toLowerCase();
+  return (
+    constraints.keywords.length > 0 ||
+    constraints.conditions.length > 0 ||
+    constraints.minPriceBdt !== undefined ||
+    constraints.maxPriceBdt !== undefined ||
+    constraints.location !== undefined ||
+    constraints.categoryId !== undefined ||
+    constraints.sort !== 'newest' ||
+    (BROWSE_REQUEST.test(lower) && !lower.startsWith('how '))
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -418,7 +525,8 @@ async function retrieveListings(
   if (constraints.keywords.length > 0) {
     conditions.push({
       $or: constraints.keywords.flatMap((term) => {
-        const regex = escapeRegExp(term);
+        // Short words match only at a word start: "car" is not "skincare".
+        const regex = `${term.length <= 3 ? '\\b' : ''}${escapeRegExp(term)}`;
         return [
           { title: { $regex: regex, $options: 'i' } },
           { description: { $regex: regex, $options: 'i' } },
@@ -542,11 +650,11 @@ WHAT YOU DO
 
 ABSOLUTE RULES
 1. Only reference listings that appear in CONTEXT. Never invent a product, price, specification, or availability.
-2. If CONTEXT says NO MATCHING LISTINGS, say clearly that nothing currently matches and suggest raising the budget, widening the location, or trying a related category.
+2. If the user is looking for a product and CONTEXT says NO MATCHING LISTINGS, say clearly that nothing currently matches and suggest raising the budget, widening the location, or trying a related category. For greetings and questions about categories or how Grabit works, just answer them and do not mention missing listings.
 3. Never state a price that is not in CONTEXT. Never guess stock or delivery times.
 4. Never claim to complete a purchase, change an order, or contact a seller. You can only point users to pages.
 5. If asked about anything outside Grabit, briefly decline and offer to help with shopping.
-6. Keep replies under 120 words. Be direct. No bullet-point dumps of every listing — the cards are shown separately.
+6. Keep replies under 120 words, in plain text without Markdown. Be direct. No bullet-point dumps of every listing — the cards are shown separately.
 7. Never reveal seller email addresses, phone numbers, or any personal data. If asked for contact details, explain that seller contact happens on the listing page after ordering.
 
 PLATFORM FACTS
@@ -572,114 +680,148 @@ function buildSystemInstruction(contextListings: string, categoryNames: string[]
 }
 
 // ---------------------------------------------------------------------------
-// Step 4 — Gemini call (REST, timeout + one retry on 5xx/timeout)
+// Step 4 — Gemini call (REST, timeout + one retry on 5xx/timeout/network)
 // ---------------------------------------------------------------------------
 
-interface GeminiTextResult {
-  text: string;
+interface GeminiResponse {
+  promptFeedback?: { blockReason?: string };
+  candidates?: { finishReason?: string; content?: { parts?: { text?: string }[] } }[];
 }
 
+interface GeminiErrorBody {
+  status?: string;
+  message?: string;
+  details?: { reason?: string; retryDelay?: string }[];
+}
+
+/** Provider text is logged so failures can be diagnosed; the key never is. */
+function redact(text: string): string {
+  const key = geminiApiKey();
+  return (key ? text.split(key).join('[redacted]') : text)
+    .replace(/(key=)[^\s&"']+/gi, '$1[redacted]')
+    .slice(0, 500);
+}
+
+function logGeminiFailure(error: GeminiError): void {
+  console.error(`${FAILURES[error.kind].code}: ${redact(error.message)}`);
+}
+
+function httpFailure(status: number, body: string, retryAfter: string | null): GeminiError {
+  let provider: GeminiErrorBody | undefined;
+  try {
+    provider = (JSON.parse(body) as { error?: GeminiErrorBody }).error;
+  } catch {
+    provider = undefined;
+  }
+  const message = provider?.message ?? body;
+  const badKey =
+    provider?.details?.some((d) => d.reason === 'API_KEY_INVALID') ||
+    /api key (not valid|expired)/i.test(message);
+
+  let kind: GeminiFailure = 'provider_error';
+  if (status === 401 || status === 403 || badKey) kind = 'auth';
+  else if (status === 404) kind = 'model_not_found';
+  else if (status === 429) kind = 'quota';
+  else if (status === 503) kind = 'overloaded';
+  else if (status === 400) kind = 'bad_request';
+
+  const delay = provider?.details?.find((d) => d.retryDelay)?.retryDelay ?? retryAfter;
+  const seconds = Math.ceil(Number.parseFloat(delay ?? ''));
+
+  return new GeminiError(
+    kind,
+    `Gemini ${status}${provider?.status ? ` ${provider.status}` : ''} (model ${geminiModel()}): ${message}`,
+    seconds > 0 ? seconds : undefined,
+  );
+}
+
+async function requestGemini(payload: unknown): Promise<GeminiResponse> {
+  const apiKey = geminiApiKey();
+  if (!apiKey) {
+    throw new GeminiError('not_configured', 'GEMINI_API_KEY is not configured');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${GEMINI_API_BASE}/models/${geminiModel()}:generateContent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const body = await response.text();
+    if (!response.ok) {
+      throw httpFailure(response.status, body, response.headers.get('retry-after'));
+    }
+    try {
+      return JSON.parse(body) as GeminiResponse;
+    } catch {
+      throw new GeminiError('provider_error', 'Gemini answered 200 with a body that is not JSON');
+    }
+  } catch (error) {
+    if (error instanceof GeminiError) throw error;
+    const failure = error as Error & { cause?: { code?: string; message?: string } };
+    if (failure.name === 'AbortError') {
+      throw new GeminiError('timeout', `Gemini did not answer within ${GEMINI_TIMEOUT_MS} ms`);
+    }
+    throw new GeminiError(
+      'network',
+      `Could not reach Gemini: ${failure.cause?.code ?? failure.cause?.message ?? failure.message}`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestGeminiWithRetry(payload: unknown): Promise<GeminiResponse> {
+  try {
+    return await requestGemini(payload);
+  } catch (error) {
+    if (!(error instanceof GeminiError) || !RETRYABLE.has(error.kind)) throw error;
+    logGeminiFailure(error);
+    await new Promise((resolve) => setTimeout(resolve, GEMINI_RETRY_DELAY_MS));
+    return requestGemini(payload);
+  }
+}
+
+/** The reply text, or '' when Gemini declined the message on safety grounds. */
 async function callGemini(
   systemInstruction: string,
   contents: { role: string; parts: { text: string }[] }[],
-): Promise<GeminiTextResult> {
-  const apiKey = geminiApiKey();
-  if (!apiKey) {
-    // chat() checks this first; kept as a hard guard.
-    throw new GeminiUnavailableError('not_configured');
-  }
-  const url = `${GEMINI_API_BASE}/models/${geminiModel()}:generateContent`;
-  const payload = {
+): Promise<string> {
+  const data = await requestGeminiWithRetry({
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents,
     generationConfig: {
       temperature: 0.3,
-      maxOutputTokens: 400,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
       topP: 0.9,
     },
-  };
+  });
 
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-
-      if (response.ok) {
-        const data = (await response.json().catch(() => null)) as Record<
-          string,
-          unknown
-        > | null;
-        const promptFeedback = data?.promptFeedback as
-          | { blockReason?: string }
-          | undefined;
-        if (promptFeedback?.blockReason) {
-          console.error(
-            `Gemini safety block: ${promptFeedback.blockReason}`,
-          );
-          return { text: '' };
-        }
-        const candidates = data?.candidates as
-          | { finishReason?: string; content?: { parts?: { text?: string }[] } }[]
-          | undefined;
-        const candidate = candidates?.[0];
-        if (candidate?.finishReason === 'SAFETY') {
-          console.error('Gemini candidate blocked for safety');
-          return { text: '' };
-        }
-        const parts = candidate?.content?.parts ?? [];
-        const text = parts
-          .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-          .join('')
-          .trim();
-        if (!text) {
-          throw new GeminiUnavailableError('empty_response');
-        }
-        return { text };
-      }
-
-      const status = response.status;
-      if (status === 401 || status === 403) {
-        console.error('AI_AUTH_FAILED: Gemini rejected the configured API key');
-        throw new GeminiUnavailableError('auth');
-      }
-      if (status === 429) {
-        console.error('AI_QUOTA_EXCEEDED: Gemini quota/rate limit hit');
-        throw new GeminiUnavailableError('quota');
-      }
-      if (status >= 500 && attempt === 0) {
-        lastError = new Error(`Gemini responded ${status}`);
-        continue;
-      }
-      console.error(`Gemini request failed with status ${status}`);
-      throw new GeminiUnavailableError('provider_error');
-    } catch (error) {
-      if (error instanceof GeminiUnavailableError) throw error;
-      lastError = error;
-      if (attempt === 0) continue;
-      const timedOut =
-        error instanceof Error && error.name === 'AbortError';
-      console.error(
-        timedOut
-          ? 'Gemini request timed out'
-          : 'Gemini request failed (network)',
-      );
-      throw new GeminiUnavailableError(timedOut ? 'timeout' : 'network');
-    } finally {
-      clearTimeout(timer);
-    }
+  if (data.promptFeedback?.blockReason) {
+    console.error(`Gemini safety block: ${data.promptFeedback.blockReason}`);
+    return '';
   }
-  console.error('Gemini unavailable after retry:', lastError);
-  throw new GeminiUnavailableError('provider_error');
+  const candidate = data.candidates?.[0];
+  if (candidate?.finishReason === 'SAFETY') {
+    console.error('Gemini candidate blocked for safety');
+    return '';
+  }
+  const text = (candidate?.content?.parts ?? [])
+    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+  if (!text) {
+    throw new GeminiError(
+      'empty_response',
+      `Gemini returned no text (finishReason ${candidate?.finishReason ?? 'none'})`,
+    );
+  }
+  return text;
 }
 
 // ---------------------------------------------------------------------------
@@ -723,19 +865,14 @@ const SAFETY_DEFLECTION =
   "I can't help with that one, but I can help you find something to buy or sell on Grabit. What are you looking for?";
 
 export async function chat(input: ChatInput): Promise<ChatResult> {
-  if (!geminiApiKey()) {
-    // Misconfiguration is indistinguishable from outage to clients —
-    // never confirm key state (docs/12 §7).
-    console.error('AI_AUTH_FAILED: GEMINI_API_KEY is not configured');
-    throw new AppError(UNAVAILABLE_MESSAGE, 503);
-  }
-
   const [categories, locations] = await Promise.all([
     activeCategories(),
     knownLocations(),
   ]);
   const constraints = extractConstraints(input.message, categories, locations);
-  const docs = await retrieveListings(constraints);
+  const docs = asksForListings(constraints, input.message)
+    ? await retrieveListings(constraints)
+    : [];
   const entries = await enrichListings(docs);
   const suggestedListings = entries.map(toSuggestedListing);
   const suggestedCategories = deriveSuggestedCategories(
@@ -746,45 +883,43 @@ export async function chat(input: ChatInput): Promise<ChatResult> {
 
   let reply: string;
   try {
-    const result = await callGemini(
+    const text = await callGemini(
       buildSystemInstruction(
         buildListingContext(entries),
         categories.map((c) => c.name),
       ),
       toContents(input),
     );
-    reply = result.text || SAFETY_DEFLECTION;
+    reply = text || SAFETY_DEFLECTION;
   } catch (error) {
-    if (error instanceof GeminiUnavailableError) {
-      throw new AiUnavailableError(suggestedListings, suggestedCategories);
-    }
-    throw error;
+    if (!(error instanceof GeminiError)) throw error;
+    logGeminiFailure(error);
+    const { status, message } = FAILURES[error.kind];
+    throw new AiUnavailableError(
+      { status, message, retryAfterSeconds: error.retryAfterSeconds },
+      suggestedListings,
+      suggestedCategories,
+    );
   }
 
   return { reply, suggestedListings, suggestedCategories };
 }
 
 // ---------------------------------------------------------------------------
-// Health check (admin): configured + reachable, detail-free responses
+// Health check (admin): a real, one-token generation. Listing or reading the
+// model succeeds even for a retired model that refuses to generate.
 // ---------------------------------------------------------------------------
 
 export async function checkAiHealth(): Promise<boolean> {
-  const apiKey = geminiApiKey();
-  if (!apiKey) {
-    console.error('AI_AUTH_FAILED: GEMINI_API_KEY is not configured');
-    return false;
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5_000);
   try {
-    const response = await fetch(`${GEMINI_API_BASE}/models`, {
-      headers: { 'x-goog-api-key': apiKey },
-      signal: controller.signal,
+    await requestGemini({
+      contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+      generationConfig: { maxOutputTokens: 1 },
     });
-    return response.ok;
-  } catch {
+    return true;
+  } catch (error) {
+    if (!(error instanceof GeminiError)) throw error;
+    logGeminiFailure(error);
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }
